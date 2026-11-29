@@ -1,0 +1,29 @@
+{
+	"name": "@pogon/runner",
+	"version": "0.1.30",
+	"private": true,
+	"type": "module",
+	"bin": {
+		"pogon": "./src/main.ts"
+	},
+	"scripts": {
+		"start": "bun src/main.ts",
+		"build": "bun build src/main.ts --compile --minify --outfile dist/pogon",
+		"bundle": "bun build src/main.ts --target=bun --minify --outfile dist/machine.js",
+		"compile:mac": "bun build src/main.ts --compile --minify --target=bun-darwin-arm64 --outfile dist/bin/mac-arm64/pogon && bun build src/main.ts --compile --minify --target=bun-darwin-x64 --outfile dist/bin/mac-x64/pogon",
+		"compile:linux": "bun build src/main.ts --compile --minify --target=bun-linux-x64 --outfile dist/bin/linux-x64/pogon && bun build src/main.ts --compile --minify --target=bun-linux-arm64 --outfile dist/bin/linux-arm64/pogon",
+		"compile:desktop": "bun build src/main.ts --compile --minify --target=bun-darwin-arm64 --outfile dist/bin/mac-arm64/pogon && bun build src/main.ts --compile --minify --target=bun-darwin-x64 --outfile dist/bin/mac-x64/pogon && bun build src/main.ts --compile --minify --target=bun-linux-x64 --outfile dist/bin/linux-x64/pogon && bun build src/main.ts --compile --minify --target=bun-linux-arm64 --outfile dist/bin/linux-arm64/pogon && bun build src/main.ts --compile --minify --target=bun-windows-x64 --outfile dist/bin/win-x64/pogon.exe",
+		"cli": "bun scripts/cli.ts",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@effect/platform-bun": "catalog:",
+		"@pogon/protocol": "workspace:*",
+		"effect": "catalog:"
+	},
+	"devDependencies": {
+		"@pogon/config": "workspace:*",
+		"@types/bun": "^1.4.4",
+		"typescript": "7.0.2"
+	}
+}

@@ -1,0 +1,87 @@
+{
+	"commands": [
+		{
+			"name": "release-notes",
+			"description": "Write the changelog for a release from the merged pull requests. (user)",
+			"argumentHint": ""
+		},
+		{
+			"name": "invoice-audit",
+			"description": "Check invoice totals, tax lines and rounding against the ledger.\nUse before a billing release. (project)",
+			"argumentHint": "[invoice id]"
+		},
+		{
+			"name": "oh-my-claude:prime",
+			"description": "(oh-my-claude) Prime context for fresh session: /prime [task hint] [--quick] [--verbose]",
+			"argumentHint": "[task hint] [--quick] [--verbose]"
+		},
+		{
+			"name": "pr-review-toolkit:review-pr",
+			"description": "(pr-review-toolkit) Comprehensive PR review using specialized agents",
+			"argumentHint": "[review-aspects]",
+			"aliases": ["review-pr"]
+		},
+		{
+			"name": "deep-research",
+			"description": "Deep research harness, fan-out web searches and a cited report. (dynamic workflow)",
+			"argumentHint": "",
+			"builtin": true
+		},
+		{
+			"name": "code-review",
+			"description": "Review the current diff, or a PR number, branch or path target",
+			"argumentHint": "[low|medium|high] [<pr#>|<branch>]",
+			"aliases": ["review"],
+			"builtin": true
+		},
+		{
+			"name": "agents",
+			"description": "(removed) Ask Claude to create or manage subagents",
+			"argumentHint": "",
+			"builtin": true
+		},
+		{
+			"name": "clear",
+			"description": "Start a new session with empty context",
+			"argumentHint": "[name]",
+			"aliases": ["reset", "new"],
+			"builtin": true
+		},
+		{
+			"name": "compact",
+			"description": "Free up context by summarizing the conversation so far",
+			"argumentHint": "<optional custom summarization instructions>",
+			"builtin": true
+		},
+		{
+			"name": "model",
+			"description": "Set the AI model for Claude Code",
+			"argumentHint": "<model>",
+			"builtin": true
+		},
+		{
+			"name": "__remote-workflow",
+			"description": "Run the workflow script delivered in this session environment",
+			"argumentHint": "",
+			"builtin": true
+		},
+		{
+			"name": "extra-usage",
+			"description": "Renamed to /usage-credits",
+			"argumentHint": "",
+			"builtin": true
+		},
+		{
+			"name": "pdf",
+			"description": "Use this skill whenever the user wants to do anything with PDF files. (claude.ai sync)",
+			"argumentHint": "",
+			"aliases": ["anthropic-skills:pdf"]
+		},
+		{ "description": "no name" }
+	],
+	"agents": [],
+	"output_style": "default",
+	"models": [],
+	"account": { "email": "pogi@sundial.example", "subscriptionType": "max" },
+	"pid": 4242
+}
