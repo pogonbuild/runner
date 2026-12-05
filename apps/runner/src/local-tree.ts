@@ -14,7 +14,6 @@ import {
   headBranch,
   type LocalTree,
   pushBranch,
-  remoteBranch,
 } from "./repo-base";
 
 export const localErrors = {
@@ -32,8 +31,6 @@ export const localErrors = {
     "Detached HEAD: check out a branch before pushing. Pogon didn't push.",
   noRemote:
     'Add an "origin" remote before pushing. The work stays on its branch in your folder.',
-  main: (branch: string) =>
-    `Pogon never pushes the default branch, so ${branch} stays as it is. Make a branch for this work, then push again.`,
 } as const;
 
 const hasCommit = (cwd: string, ref: string) =>
@@ -125,7 +122,7 @@ export function localRepoLine(tree: {
 }
 
 export const localDuty =
-  "Do not push, open pull requests, change git remotes or make other git worktrees yourself. These folders aren't on GitHub: Pogon commits what you leave uncommitted when you finish, keeps it on the task's branch, pushes only as each folder's line says, and opens no pull request.";
+  "Do not push, open pull requests or change git remotes yourself. These folders aren't on GitHub: Pogon commits what you leave uncommitted when you finish, keeps it on the task's branch, pushes only as each folder's line says, and opens no pull request.";
 
 export function plainLine(folder: string, git = false) {
   const kind = git
@@ -156,8 +153,6 @@ export function pushesOnItsOwn(tree: {
   );
 }
 
-const defaultNames = new Set(["main", "master", "trunk", "develop"]);
-
 export const pushLocal = Effect.fnUntraced(function* (
   path: string,
   env: GitEnv,
@@ -166,15 +161,6 @@ export const pushLocal = Effect.fnUntraced(function* (
   if (!branch) return { branch: null, error: localErrors.detached } as const;
   if (!(yield* hasOrigin(path))) {
     return { branch, error: localErrors.noRemote } as const;
-  }
-  const main = remoteBranch(
-    yield* gitValue(
-      ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-      path,
-    ),
-  );
-  if (branch === main || (!main && defaultNames.has(branch))) {
-    return { branch, error: localErrors.main(branch) } as const;
   }
   const head = yield* git(["rev-parse", "HEAD"], path);
   const failed = yield* pushBranch({ path, branch, track: true }, env);

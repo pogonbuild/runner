@@ -119,8 +119,8 @@ describe("the merge tool", () => {
   });
 });
 
-describe("merging only through the card", () => {
-  it("blocks gh pr merge for runs that have the merge tool", () => {
+describe("merging with the card or gh pr merge", () => {
+  it("leaves gh pr merge open, next to the merge tool", () => {
     const base = {
       prompt: "p",
       sessionId: "s",
@@ -133,9 +133,6 @@ describe("merging only through the card", () => {
       const end = args.indexOf("--allowedTools");
       return args.slice(start + 1, end);
     };
-    expect(blocked(claudeArgs({ ...base, merges: true }, "/run"))).toContain(
-      "Bash(gh pr merge:*)",
-    );
     expect(blocked(claudeArgs(base, "/run"))).not.toContain(
       "Bash(gh pr merge:*)",
     );

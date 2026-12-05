@@ -1,14 +1,16 @@
 import { Schema } from "effect";
+import { maxScreenshotBytes } from "./transcript";
 
 export const browserViewWidth = 1280;
 export const browserViewHeight = 800;
-export const browserViewMaxWidth = 1600;
-export const browserViewMaxHeight = 1200;
-export const browserViewQuality = 60;
+export const browserViewScale = 2;
+export const browserViewMaxWidth = 3840;
+export const browserViewMaxHeight = 2400;
+export const browserViewQuality = 80;
 export const browserViewGap = 200;
 export const browserViewActiveGap = 80;
 export const browserViewQuietAfter = 3_000;
-export const maxBrowserFrameChars = 700_000;
+export const maxBrowserFrameChars = 4_000_000;
 export const maxBrowserUrl = 2_048;
 export const maxBrowserText = 4_000;
 export const maxBrowserPages = 8;
@@ -21,6 +23,47 @@ export const browserViewport = {
 } as const;
 export const browserViewFeature = "browser-view";
 export const browserControlFeature = "browser-control";
+export const browserPickFeature = "browser-pick";
+export const browserPickTimeout = 5_000;
+export const browserPickWait = 15_000;
+export const maxPickedUrl = 2_000;
+export const maxPickedTag = 64;
+export const maxPickedSelector = 300;
+export const maxPickedText = 300;
+export const maxPickedClass = 200;
+export const maxPickedValue = 200;
+export const maxPickedComponent = 100;
+export const maxPickedFile = 300;
+export const maxPickedError = 400;
+export const pickedAttributes = [
+  "id",
+  "class",
+  "role",
+  "aria-label",
+  "name",
+  "type",
+  "href",
+  "placeholder",
+  "alt",
+  "title",
+  "data-testid",
+] as const;
+export type PickedAttribute = (typeof pickedAttributes)[number];
+export const pickedStyles = [
+  "color",
+  "background-color",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "line-height",
+  "display",
+  "position",
+  "padding",
+  "margin",
+  "border-radius",
+  "gap",
+] as const;
+export type PickedStyle = (typeof pickedStyles)[number];
 
 export const BrowserViewState = Schema.Literals([
   "idle",
@@ -160,6 +203,106 @@ export const BrowserViewport = Schema.TaggedStruct("BrowserViewport", {
 });
 export type BrowserViewport = typeof BrowserViewport.Type;
 
+const PickRequestId = Schema.String.check(Schema.isPattern(/^[\w-]{1,64}$/));
+
+export const BrowserPick = Schema.TaggedStruct("BrowserPick", {
+  requestId: PickRequestId,
+  x: Fraction,
+  y: Fraction,
+});
+export type BrowserPick = typeof BrowserPick.Type;
+
+const Capped = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+const PickedValue = Schema.optional(Capped(maxPickedValue));
+const PickedPixels = Schema.Finite.check(
+  Schema.isBetween({ minimum: -100_000, maximum: 100_000 }),
+);
+
+export const PickedAttributes = Schema.Struct({
+  id: PickedValue,
+  class: Schema.optional(Capped(maxPickedClass)),
+  role: PickedValue,
+  "aria-label": PickedValue,
+  name: PickedValue,
+  type: PickedValue,
+  href: PickedValue,
+  placeholder: PickedValue,
+  alt: PickedValue,
+  title: PickedValue,
+  "data-testid": PickedValue,
+});
+export type PickedAttributes = typeof PickedAttributes.Type;
+
+export const PickedStyles = Schema.Struct({
+  color: PickedValue,
+  "background-color": PickedValue,
+  "font-family": PickedValue,
+  "font-size": PickedValue,
+  "font-weight": PickedValue,
+  "line-height": PickedValue,
+  display: PickedValue,
+  position: PickedValue,
+  padding: PickedValue,
+  margin: PickedValue,
+  "border-radius": PickedValue,
+  gap: PickedValue,
+});
+export type PickedStyles = typeof PickedStyles.Type;
+
+export const PickedBox = Schema.Struct({
+  x: PickedPixels,
+  y: PickedPixels,
+  width: PickedPixels.check(Schema.isGreaterThanOrEqualTo(0)),
+  height: PickedPixels.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type PickedBox = typeof PickedBox.Type;
+
+export const PickedSource = Schema.Struct({
+  file: Schema.String.check(Schema.isBetweenLength(1, maxPickedFile)),
+  line: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })),
+  column: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000_000 })),
+  ),
+});
+export type PickedSource = typeof PickedSource.Type;
+
+export const PickedElement = Schema.Struct({
+  url: Capped(maxPickedUrl),
+  tag: Schema.String.check(
+    Schema.isBetweenLength(1, maxPickedTag),
+    Schema.isPattern(/^[a-z][a-z0-9-]*$/),
+  ),
+  selector: Capped(maxPickedSelector),
+  text: Schema.optional(Capped(maxPickedText)),
+  attributes: Schema.optional(PickedAttributes),
+  box: PickedBox,
+  styles: Schema.optional(PickedStyles),
+  component: Schema.optional(
+    Schema.String.check(Schema.isBetweenLength(1, maxPickedComponent)),
+  ),
+  source: Schema.optional(PickedSource),
+});
+export type PickedElement = typeof PickedElement.Type;
+
+export const PickedImage = Schema.String.check(
+  Schema.isMinLength(4),
+  Schema.isMaxLength(Math.ceil(maxScreenshotBytes / 3) * 4),
+  Schema.isPattern(/^[A-Za-z0-9+/]+={0,2}$/),
+);
+
+const PickedError = Schema.String.check(
+  Schema.isBetweenLength(1, maxPickedError),
+);
+
+export const TaskBrowserPicked = Schema.TaggedStruct("TaskBrowserPicked", {
+  taskId: Schema.String,
+  requestId: PickRequestId,
+  element: Schema.optional(PickedElement),
+  image: Schema.optional(PickedImage),
+  error: Schema.optional(PickedError),
+});
+export type TaskBrowserPicked = typeof TaskBrowserPicked.Type;
+
 export const BrowserInput = Schema.Union([
   BrowserPointer,
   BrowserWheel,
@@ -170,6 +313,7 @@ export const BrowserInput = Schema.Union([
   BrowserReload,
   BrowserPickPage,
   BrowserViewport,
+  BrowserPick,
 ]);
 export type BrowserInput = typeof BrowserInput.Type;
 
@@ -209,6 +353,12 @@ export const BrowserViewerMessage = Schema.Union([
   }),
   Schema.TaggedStruct("BrowserViewerStatus", { status: BrowserViewStatus }),
   Schema.TaggedStruct("BrowserViewerAccess", { access: BrowserViewerAccess }),
+  Schema.TaggedStruct("BrowserViewerPicked", {
+    requestId: PickRequestId,
+    element: Schema.optional(PickedElement),
+    image: Schema.optional(PickedImage),
+    error: Schema.optional(PickedError),
+  }),
 ]);
 export type BrowserViewerMessage = typeof BrowserViewerMessage.Type;
 

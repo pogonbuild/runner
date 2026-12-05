@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mcpReadTools } from "@pogon/protocol";
+import { houseRulesPrompt } from "./house-rules";
 import {
   allowedTools,
   claudeArgs,
@@ -109,13 +110,15 @@ describe("claudeArgs", () => {
 
   it("keeps the rest of the run's flags", () => {
     const args = claudeArgs({ ...run, mode: "plan" }, "/run");
-    expect(args.slice(0, 8)).toEqual([
+    expect(args.slice(0, 10)).toEqual([
       "-p",
       "--input-format",
       "stream-json",
       "--output-format",
       "stream-json",
       "--verbose",
+      "--append-system-prompt",
+      houseRulesPrompt,
       "--session-id",
       "session-1",
     ]);
@@ -140,19 +143,12 @@ describe("claudeArgs", () => {
     expect(args.filter((arg) => arg === dir)).toHaveLength(1);
   });
 
-  it("keeps Claude from pushing or moving its work to another worktree", () => {
+  it("routes Claude's pushes through Pogon, and leaves worktrees and merging to it", () => {
     const args = claudeArgs(run, "/run");
     const at = args.indexOf("--disallowedTools");
     const allowed = args.indexOf("--allowedTools");
     expect(at).toBeGreaterThan(-1);
-    expect(args.slice(at + 1, allowed)).toEqual([
-      "Bash(git push:*)",
-      "Bash(git worktree add:*)",
-      "EnterWorktree",
-      "ExitWorktree",
-    ]);
-    expect(allowedTools).not.toContain("EnterWorktree");
-    expect(allowedTools).not.toContain("ExitWorktree");
+    expect(args.slice(at + 1, allowed)).toEqual(["Bash(git push:*)"]);
   });
 
   it("forks an imported session into a new one", () => {
@@ -160,7 +156,7 @@ describe("claudeArgs", () => {
       { ...run, resume: "session-0", fork: true },
       "/run",
     );
-    expect(forked.slice(6, 11)).toEqual([
+    expect(forked.slice(8, 13)).toEqual([
       "--resume",
       "session-0",
       "--fork-session",
@@ -357,6 +353,14 @@ describe("the safer mode", () => {
     expect(args).not.toContain("bypassPermissions");
     const plan = claudeArgs({ ...safer, mode: "plan" }, "/run");
     expect(plan[plan.indexOf("--permission-mode") + 1]).toBe("plan");
+    const review = claudeArgs({ ...safer, mode: "review" }, "/run");
+    expect(review[review.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+  });
+
+  it("runs Auto review in Claude's auto mode for a trusted task", () => {
+    const args = claudeArgs({ ...run, mode: "review" }, "/run");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("auto");
+    expect(args).toContain("--permission-prompt-tool");
   });
 
   it("asks before network tools and commands", () => {

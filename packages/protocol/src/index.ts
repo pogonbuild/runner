@@ -18,7 +18,12 @@ import {
   TaskHandoff,
   TaskHandoffProposed,
 } from "./handoff";
-import { BrowserControl, TaskBrowserView, WatchBrowser } from "./browser-view";
+import {
+  BrowserControl,
+  TaskBrowserPicked,
+  TaskBrowserView,
+  WatchBrowser,
+} from "./browser-view";
 import { OpenForward } from "./forward";
 import {
   StartPreview,
@@ -115,7 +120,9 @@ export * from "./flow";
 export * from "./flow-trigger";
 export * from "./forward";
 export * from "./workspace-paths";
+export * from "./attachment-name";
 export * from "./problem-report";
+export * from "./pull-proof";
 export * from "./sign-in";
 
 export const protocolVersion = 13;
@@ -357,19 +364,28 @@ export const GitHubAccess = Schema.Struct({
 });
 export type GitHubAccess = typeof GitHubAccess.Type;
 
-export const PermissionMode = Schema.Literals(["ask", "edits", "plan", "auto"]);
+export const PermissionMode = Schema.Literals([
+  "ask",
+  "edits",
+  "plan",
+  "review",
+  "auto",
+]);
 export type PermissionMode = typeof PermissionMode.Type;
 
 export const TaskTrust = Schema.Literals(["trusted", "untrusted"]);
 export type TaskTrust = typeof TaskTrust.Type;
 
 export const saferModeFeature = "safer-mode";
+export const autoReviewFeature = "auto-review";
 
 export function saferMode(
   mode: PermissionMode,
   trust: TaskTrust | null | undefined,
 ): PermissionMode {
-  return trust === "untrusted" && mode === "auto" ? "edits" : mode;
+  return trust === "untrusted" && (mode === "auto" || mode === "review")
+    ? "edits"
+    : mode;
 }
 
 export const GitIdentity = Schema.Struct({
@@ -595,8 +611,16 @@ export const OpenedPull = Schema.Struct({
   sha: Schema.optional(Schema.String),
   reused: Schema.optional(Schema.Boolean),
   published: Schema.optional(Schema.Boolean),
+  moved: Schema.optional(Schema.Boolean),
 });
 export type OpenedPull = typeof OpenedPull.Type;
+
+export const PushedBranch = Schema.Struct({
+  repo: Schema.String,
+  branch: Schema.String,
+  sha: Schema.String,
+});
+export type PushedBranch = typeof PushedBranch.Type;
 
 export const OpenPullRequestReply = Schema.TaggedStruct(
   "OpenPullRequestReply",
@@ -604,12 +628,15 @@ export const OpenPullRequestReply = Schema.TaggedStruct(
     taskId: Schema.String,
     requestId: Schema.String,
     pull: Schema.optional(OpenedPull),
+    pushed: Schema.optional(PushedBranch),
     error: Schema.optional(Schema.String),
   },
 );
 export type OpenPullRequestReply = typeof OpenPullRequestReply.Type;
 
 export const publishCommitFeature = "publish-commit";
+
+export const publishAnyFeature = "publish-any";
 
 export const publishBranchPrefix = "pogon/";
 
@@ -628,7 +655,7 @@ export const PublishCommit = Schema.TaggedStruct("PublishCommit", {
   requestId: Schema.String,
   repo: Schema.String,
   sha: Schema.String.check(Schema.isPattern(commitShaPattern)),
-  branch: BranchName.check(Schema.isPattern(/^pogon\//)),
+  branch: BranchName,
 });
 export type PublishCommit = typeof PublishCommit.Type;
 
@@ -768,7 +795,11 @@ export const TaskFinished = Schema.TaggedStruct("TaskFinished", {
   summary: Schema.String,
   changes: Schema.Array(RepoChange),
   signedOut: Schema.optional(Schema.Boolean),
+  limitResetsAt: Schema.optional(Schema.Number),
   ready: Schema.optional(Schema.Boolean),
+  pullDescription: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(maxPullRequestSummary)),
+  ),
   usage: Schema.optional(TokenUsage),
   edits: Schema.optional(Schema.Array(EditedFile)),
   cost: Schema.optional(Schema.Number),
@@ -815,6 +846,7 @@ export const RunnerMessage = Schema.Union([
   TaskHandoffProposed,
   TaskPreview,
   TaskBrowserView,
+  TaskBrowserPicked,
   TerminalOutput,
   TerminalExited,
   AddRepoRequest,

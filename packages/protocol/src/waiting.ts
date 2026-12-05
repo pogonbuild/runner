@@ -55,6 +55,7 @@ export const TaskWaiting = Schema.Struct({
   remindAt: Schema.optional(Schema.Number),
   back: Schema.optional(WaitBack),
   by: Schema.optional(Schema.String),
+  resume: Schema.optional(Schema.Boolean),
 });
 export type TaskWaiting = typeof TaskWaiting.Type;
 

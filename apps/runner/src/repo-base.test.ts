@@ -57,13 +57,13 @@ describe("checkoutPush", () => {
   const hint =
     "Ask for a pull request, or use Push and open PR, and Pogon pushes it";
 
-  it("never pushes a branch that was on GitHub before, and sends its work to a pogon branch", () => {
+  it("pushes a branch that was on GitHub before under its own name, only when asked", () => {
     const end = checkoutPush(input);
     expect("error" in end && end.error).toBe(
-      `Committed on prod in your checkout, which Pogon never pushes. ${hint} to its own pogon/ branch with a pull request into prod, and leaves prod as it is.`,
+      `Committed on prod in your checkout. ${hint} as prod.`,
     );
     expect(checkoutPush({ ...input, open: true })).toEqual({
-      push: { kind: "pogon", branch: null, into: "prod" },
+      push: { kind: "branch", branch: "prod", track: false, into: null },
     });
     expect(
       checkoutPush({ ...input, published: "pogon/pgn-12-fix-the-login" }),
@@ -82,10 +82,17 @@ describe("checkoutPush", () => {
         upstream: "release/2",
         open: true,
       }),
-    ).toEqual({ push: { kind: "pogon", branch: null, into: "release/2" } });
+    ).toEqual({
+      push: {
+        kind: "branch",
+        branch: "hotfix",
+        track: false,
+        into: "release/2",
+      },
+    });
   });
 
-  it("never pushes the default branch or a detached HEAD", () => {
+  it("pushes the default branch without a pull request, and a detached HEAD to a pogon branch", () => {
     const main = {
       ...input,
       current: "main",
@@ -93,11 +100,11 @@ describe("checkoutPush", () => {
       upstream: "main",
     };
     const end = checkoutPush(main);
-    expect("error" in end && end.error).toContain(
-      "Committed on main in your checkout, which Pogon never pushes.",
+    expect("error" in end && end.error).toBe(
+      `Committed on main in your checkout. ${hint} as main, without a pull request.`,
     );
     expect(checkoutPush({ ...main, open: true })).toEqual({
-      push: { kind: "pogon", branch: null, into: null },
+      push: { kind: "branch", branch: "main", track: false, into: null },
     });
     expect(checkoutPush({ ...main, published: "pogon/pgn-12-move" })).toEqual({
       push: { kind: "pogon", branch: "pogon/pgn-12-move", into: null },

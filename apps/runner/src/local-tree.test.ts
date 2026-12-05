@@ -148,13 +148,16 @@ describe("local worktrees", { timeout: spawnTimeout }, () => {
 });
 
 describe("pushing a local branch", { timeout: spawnTimeout }, () => {
-  it("pushes the branch to origin, but never the default branch", async () => {
+  it("pushes whatever branch the folder is on, the default branch too", async () => {
     const origin = git.bare("ledger-origin");
     const dir = git.repo("pushed", { remote: origin });
+    const main = git.commit(dir, "notes.md", "invoices\n");
     expect(await runGit(pushLocal(dir, undefined))).toEqual({
       branch: "main",
-      error: localErrors.main("main"),
+      head: main,
+      error: null,
     });
+    expect(git.sh(origin, "rev-parse", "main")).toBe(main);
     git.sh(dir, "checkout", "-q", "-b", publish);
     const head = git.commit(dir, "totals.ts", "export const total = 2;\n");
     expect(await runGit(pushLocal(dir, undefined))).toEqual({

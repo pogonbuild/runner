@@ -114,7 +114,7 @@ export const claudeCapabilities: HarnessCapabilities = {
 
 export const claudeSignInHints = {
   machine:
-    "Claude Code's login on your cloud machine ran out. Sign in to Claude again, then retry.",
+    "Claude isn't signed in on your cloud machine. Sign in to Claude and Pogon runs this task again.",
   local:
     "Claude Code is not signed in on this computer. Run claude in a terminal to sign in, then retry.",
 } satisfies Record<HarnessSpec["place"], string>;
@@ -257,6 +257,7 @@ export function claudeOutcome(
   finished: Finished | null,
   stderr: string,
   spec: Pick<HarnessSpec, "resume" | "place">,
+  limitResetsAt: number | null = null,
 ): HarnessOutcome {
   const tail = stderr.trim();
   if (
@@ -284,7 +285,10 @@ export function claudeOutcome(
       summary: finished.summary || "Stopped at this step's budget.",
     };
   }
-  if (finished?.ok || finished?.summary) return finished;
+  if (finished?.ok) return finished;
+  if (finished?.summary) {
+    return limitResetsAt !== null ? { ...finished, limitResetsAt } : finished;
+  }
   return {
     ok: false,
     summary: tail
@@ -311,6 +315,7 @@ const runClaude = (spec: HarnessSpec, sink: HarnessSink) =>
       ...(home ? { CLAUDE_CONFIG_DIR: home } : {}),
     };
     const result = yield* Ref.make<Finished | null>(null);
+    const limit = yield* Ref.make<number | null>(null);
     const stderr = yield* Ref.make("");
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -703,6 +708,9 @@ const runClaude = (spec: HarnessSpec, sink: HarnessSink) =>
                     });
                     break;
                   }
+                  case "limit":
+                    yield* Ref.set(limit, event.resetsAt);
+                    break;
                   case "result": {
                     yield* Ref.update(result, (previous) => {
                       const usage = addUsage(previous?.usage, event.usage);
@@ -751,7 +759,12 @@ const runClaude = (spec: HarnessSpec, sink: HarnessSink) =>
             }),
       ),
     );
-    return claudeOutcome(yield* Ref.get(result), yield* Ref.get(stderr), spec);
+    return claudeOutcome(
+      yield* Ref.get(result),
+      yield* Ref.get(stderr),
+      spec,
+      yield* Ref.get(limit),
+    );
   });
 
 export function claudeInfo(version: string): HarnessInfo {

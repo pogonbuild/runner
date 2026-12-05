@@ -29,6 +29,10 @@ export type McpHandlers = {
     input: Record<string, unknown>,
   ) => Promise<{ ok: boolean; text: string }>;
   pullTool?: (taskId: string) => PullTool;
+  describePull?: (
+    taskId: string,
+    input: Record<string, unknown>,
+  ) => { ok: boolean; text: string };
   handoff: (
     taskId: string,
     input: Record<string, unknown>,
@@ -129,7 +133,7 @@ const laterPullRequestTool = {
 const pullRequestTool = {
   name: "pull_request",
   description:
-    "Pushes this task's work and opens its pull request now, then returns the link. Call it whenever the person asks for a pull request, and give them the link it returns. Pogon commits what you left uncommitted, pushes the work and opens the pull request, or reuses the open one. Pogon never pushes the default branch, or another branch that was already on GitHub unless the person picked it for this task: work on one goes to a new pogon/ branch with a pull request into it, and a branch you made yourself is pushed under its own name. The result says which branch Pogon pushed and what the pull request merges into. Set ready to true when the person wants it ready for review, false for a draft. When it can't open one it says why: tell the person that reason. Don't push or open pull requests any other way.",
+    "Pushes this task's work and opens its pull request now, then returns the link. Call it whenever the person asks for a pull request, and give them the link it returns. Pogon commits what you left uncommitted, pushes the work and opens the pull request, or reuses the open one. Pogon pushes the branch this task works on: its own branch, or in the person's own checkout the branch it is on, the default branch included. A branch you made yourself is pushed under its own name. The result says which branch Pogon pushed and what the pull request merges into. Set ready to true when the person wants it ready for review, false for a draft. When it can't open one it says why: tell the person that reason. Don't push or open pull requests any other way.",
   inputSchema: {
     type: "object",
     properties: {
@@ -137,7 +141,7 @@ const pullRequestTool = {
       summary: {
         type: "string",
         description:
-          "What the pull request changes and why, in a few sentences, for its description.",
+          "The pull request's description, written as for describe_pull_request. Leave it out to use the one you gave describe_pull_request.",
       },
     },
     required: ["ready"],
@@ -147,7 +151,7 @@ const pullRequestTool = {
 const anyPullRequestTool = {
   name: "pull_request",
   description:
-    "Opens a pull request now and returns its link: for this task's work, or from any branch in any GitHub repo of this Pogon workspace, into any branch. Use it for every pull request the person asks for, including release candidates across several repos, and give them each link it returns, or the reason it gives. Pogon does the GitHub work, so don't push or open pull requests any other way.\n\nThis task's work: leave out head. Pogon commits what you left uncommitted, pushes this task's own branch and opens or reuses its pull request, into the branch Pogon picked for it, or into base when you pass one. Pass repo to publish only that one of the task's repos. Pogon never pushes the default branch, or another branch already on GitHub unless the person picked it for this task: work on one goes to a new pogon/ branch with a pull request into it.\n\nAny other branch: pass repo (owner/name, any repo the Pogon GitHub App reaches, not only this task's), head and base (the repo's default branch when left out). head can be a branch already on GitHub, which Pogon opens the pull request from as it is, or a new branch name with at, a branch, tag or commit sha: Pogon creates head at that commit first, and refuses when head already exists at another commit. Example, a release candidate: repo northwind/api, head release/prod-2026-11-18, at main, base prod. Call it once per repo.\n\nA commit you made here that isn't on GitHub yet, like a cherry-pick onto origin/prod: pass repo, head, base and at with the commit's sha. You can't push, so Pogon pushes that commit from this machine to a new pogon/ branch (head when it starts with pogon/, otherwise a name from this task's branch and the base, like pogon/pgn-12-fix-login-prod) and opens the pull request from it. The commit must be in this task's worktree or clone of that repo. Pogon never forces, never pushes to a branch that exists at another commit, and refuses a commit that carries a git stash or a secret value from this task's environment.\n\nAn open pull request with the same head and base is reused. Creating a branch at an existing commit, or pushing your commit to a new pogon/ branch, is the only thing Pogon writes, and opening a pull request merges nothing. Set ready to true for ready for review, false for a draft.",
+    "Opens a pull request now and returns its link, or pushes a commit to any branch: for this task's work, or from any branch in any GitHub repo of this Pogon workspace, into any branch. Use it for every pull request or push the person asks for, including release candidates across several repos, and give them each link it returns, or the reason it gives. You can't run git push, so Pogon does the GitHub work: don't push any other way.\n\nThis task's work: leave out head. Pogon commits what you left uncommitted, pushes the branch this task works on and opens or reuses its pull request, into the branch Pogon picked for it, or into base when you pass one. Pass repo to publish only that one of the task's repos. In the person's own checkout, Pogon pushes the branch the checkout is on, the default branch included, and opens no pull request when that is the default branch.\n\nAny other branch: pass repo (owner/name, any repo the Pogon GitHub App reaches, not only this task's), head and base (the repo's default branch when left out). head can be a branch already on GitHub, which Pogon opens the pull request from as it is, or any branch name with at, a branch, tag or commit sha: Pogon puts head at that commit first, creating it, or moving it when it exists at another commit. Example, a release candidate: repo northwind/api, head release/prod-2026-11-18, at main, base prod. Call it once per repo.\n\nA commit you made here that isn't on GitHub yet, like a cherry-pick onto origin/prod or a fix on main: pass repo, head and at with the commit's sha. Pogon pushes that commit from this machine to head as you name it: a new branch, one already on GitHub like prod, or the default branch. When head has commits yours doesn't build on, Pogon forces it, but only over the commit it saw there. The commit must be in this task's worktree or clone of that repo. Pogon refuses a commit that carries a git stash or a secret value from this task's environment.\n\nTo push without a pull request, pass head and base as the same branch, or leave out base when head is the default branch, with at: Pogon pushes or moves head and opens nothing. Otherwise an open pull request with the same head and base is reused, and opening one merges nothing. Set ready to true for ready for review, false for a draft.",
   inputSchema: {
     type: "object",
     properties: {
@@ -155,7 +159,7 @@ const anyPullRequestTool = {
       summary: {
         type: "string",
         description:
-          "What the pull request changes and why, in a few sentences, for its description.",
+          "The pull request's description, written as for describe_pull_request. Leave it out to use the one you gave describe_pull_request.",
       },
       repo: {
         type: "string",
@@ -170,12 +174,12 @@ const anyPullRequestTool = {
       at: {
         type: "string",
         description:
-          "Create head first at this branch, tag or commit sha, or at the sha of a commit you made here that isn't on GitHub yet. Only with head, and only for a branch that doesn't exist yet.",
+          "Put head at this branch, tag or commit sha first, or at the sha of a commit you made here that isn't on GitHub yet. Only with head. Pogon creates head, or moves it when it exists at another commit.",
       },
       base: {
         type: "string",
         description:
-          "The branch the pull request goes into. Defaults to the branch Pogon picked for this task's work, or the repo's default branch.",
+          "The branch the pull request goes into. Defaults to the branch Pogon picked for this task's work, or the repo's default branch. The same as head, with at, to push without a pull request.",
       },
       title: {
         type: "string",
@@ -184,6 +188,23 @@ const anyPullRequestTool = {
       },
     },
     required: ["ready"],
+  },
+};
+
+const describePullRequestTool = {
+  name: "describe_pull_request",
+  description:
+    "Gives Pogon the description for this task's pull requests. Pogon puts it in each pull request it opens for this task, in place of your final reply, and adds the issue links and its credit after it. It opens nothing and pushes nothing. Call it again to replace it: on a follow-up, the open pull request's description is updated too, unless someone edited it on GitHub.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      description: {
+        type: "string",
+        description:
+          "The pull request's description in GitHub markdown, for the people reviewing the code: what the change does and why, how you checked it, and anything a reviewer should look at, or the repo's pull request template filled in.",
+      },
+    },
+    required: ["description"],
   },
 };
 
@@ -218,6 +239,7 @@ const handoffTool = {
 
 export const approveToolName = "mcp__pogon__approve";
 export const pullRequestToolName = "mcp__pogon__pull_request";
+export const describePullToolName = "mcp__pogon__describe_pull_request";
 export const planToolName = "mcp__pogon__plan";
 
 export const remindEvery = 5;
@@ -281,6 +303,7 @@ export function mcpTools(
     approveTool,
     planTool,
     pullTools[pulls],
+    describePullRequestTool,
     handoffTool,
     showUiTool,
     ...(addsRepos ? [addRepoTool] : []),
@@ -302,6 +325,7 @@ export function startMcpServer({
   addRepo,
   addsRepos,
   pullTool,
+  describePull,
   retarget,
   retargets,
   merge,
@@ -374,6 +398,13 @@ export function startMcpServer({
         };
         if (message.params?.name === "pull_request") {
           const result = await pullRequest(taskId, args);
+          return reply(message.id, {
+            content: [{ type: "text", text: result.text }],
+            ...(result.ok ? {} : { isError: true }),
+          });
+        }
+        if (message.params?.name === "describe_pull_request" && describePull) {
+          const result = describePull(taskId, args);
           return reply(message.id, {
             content: [{ type: "text", text: result.text }],
             ...(result.ok ? {} : { isError: true }),

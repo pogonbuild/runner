@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import {
   browserIdleMs,
   browserViewHeight,
+  browserViewScale,
   browserViewWidth,
 } from "@pogon/protocol";
 import { browserEndpoint, type Endpoint } from "./browser-view";
@@ -76,6 +77,7 @@ export function chromeArgs(
           "--hide-scrollbars",
           "--mute-audio",
           "--screen-info={3840x2160}",
+          `--force-device-scale-factor=${browserViewScale}`,
         ]
       : []),
     "--disable-extensions",

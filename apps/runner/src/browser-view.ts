@@ -1,4 +1,5 @@
 import {
+  base64Bytes,
   type BrowserDriver,
   type BrowserInput,
   type BrowserKey,
@@ -10,6 +11,7 @@ import {
   type BrowserWheel,
   browserModifier,
   browserNavigable,
+  browserPickTimeout,
   browserViewActiveGap,
   browserViewGap,
   browserViewHeight,
@@ -22,7 +24,22 @@ import {
   maxBrowserFrameChars,
   maxBrowserPages,
   maxBrowserUrl,
+  maxScreenshotBytes,
+  pickedAttributes,
+  pickedStyles,
 } from "@pogon/protocol";
+import {
+  describeElement,
+  firstPickScale,
+  type PickClip,
+  pickCopy,
+  pickedElement,
+  pickClip,
+  pickRatio,
+  pickQuality,
+  type PickResult,
+  smallerPickScale,
+} from "./browser-pick";
 
 const pollEvery = 500;
 
@@ -441,9 +458,16 @@ type Followed = {
 
 export type BrowserView = {
   input(input: BrowserInput): void;
+  pick(
+    x: number,
+    y: number,
+    mask?: (text: string) => string,
+  ): Promise<PickResult>;
   driver(driver: BrowserDriver): void;
   stop(): void;
 };
+
+const describeSource = describeElement.toString();
 
 export function watchBrowser(
   locate: () => Promise<Endpoint | null>,
@@ -470,6 +494,7 @@ export function watchBrowser(
   let quiet: unknown = null;
   let moving = false;
   let nextMove: BrowserPointer | null = null;
+  let domSession: string | null = null;
 
   const state = (next: BrowserViewState) => {
     if (next === lastState || stopped) return;
@@ -818,9 +843,118 @@ export function watchBrowser(
     });
   };
 
+  const capture = async (sessionId: string, area: PickClip, ratio: number) => {
+    let scale = firstPickScale(area, ratio);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const shot = await send(
+        "Page.captureScreenshot",
+        {
+          format: "jpeg",
+          quality: pickQuality,
+          clip: { ...area, scale },
+          captureBeyondViewport: false,
+        },
+        sessionId,
+      );
+      const data = shot.result?.data;
+      if (typeof data !== "string" || data.length < 4) return undefined;
+      const bytes = base64Bytes(data);
+      if (bytes <= maxScreenshotBytes) return data;
+      scale = smallerPickScale(scale, bytes);
+    }
+    return undefined;
+  };
+
+  const pickAt = async (
+    x: number,
+    y: number,
+    mask?: (text: string) => string,
+  ): Promise<PickResult> => {
+    const target = followed;
+    if (!socket) return { error: pickCopy.closed };
+    if (!target?.metrics) return { error: pickCopy.noPage };
+    const { sessionId } = target;
+    if (domSession !== sessionId) {
+      const enabled = await send("DOM.enable", {}, sessionId);
+      if (enabled.error || !enabled.result) return { error: pickCopy.closed };
+      domSession = sessionId;
+    }
+    const point = pagePoint(target.metrics, x, y);
+    const located = await send(
+      "DOM.getNodeForLocation",
+      {
+        x: Math.round(point.x),
+        y: Math.round(point.y),
+        includeUserAgentShadowDOM: false,
+        ignorePointerEventsNone: true,
+      },
+      sessionId,
+    );
+    const backendNodeId = located.result?.backendNodeId;
+    if (typeof backendNodeId !== "number") return { error: pickCopy.nothing };
+    const resolved = await send(
+      "DOM.resolveNode",
+      { backendNodeId },
+      sessionId,
+    );
+    const handle = resolved.result?.object as
+      | { objectId?: unknown }
+      | undefined;
+    const objectId = handle?.objectId;
+    if (typeof objectId !== "string") return { error: pickCopy.unreadable };
+    const described = await send(
+      "Runtime.callFunctionOn",
+      {
+        objectId,
+        functionDeclaration: describeSource,
+        arguments: [{ value: pickedAttributes }, { value: pickedStyles }],
+        returnByValue: true,
+        silent: true,
+      },
+      sessionId,
+    );
+    void send("Runtime.releaseObject", { objectId }, sessionId);
+    const reply = described.result as
+      | { result?: { value?: unknown }; exceptionDetails?: unknown }
+      | undefined;
+    if (!reply || reply.exceptionDetails) return { error: pickCopy.unreadable };
+    const raw = reply.result?.value;
+    const element = pickedElement(
+      raw,
+      pages.get(target.targetId)?.url ?? "",
+      mask,
+    );
+    if (!element) return { error: pickCopy.unreadable };
+    const area = pickClip(raw);
+    const image = area
+      ? await capture(sessionId, area, pickRatio(raw))
+      : undefined;
+    return { element, ...(image ? { image } : {}) };
+  };
+
   void poll();
 
   return {
+    pick(x, y, mask) {
+      if (stopped) return Promise.resolve({ error: pickCopy.closed });
+      return new Promise<PickResult>((resolve) => {
+        let done = false;
+        let timer: unknown = null;
+        const finish = (result: PickResult) => {
+          if (done) return;
+          done = true;
+          if (timer !== null) deps.cancel(timer);
+          resolve(result);
+        };
+        timer = deps.later(
+          () => finish({ error: pickCopy.slow }),
+          browserPickTimeout,
+        );
+        pickAt(x, y, mask).then(finish, () =>
+          finish({ error: pickCopy.unreadable }),
+        );
+      });
+    },
     input(input) {
       if (stopped) return;
       const target = followed;

@@ -9,7 +9,7 @@ export const mergeToolName = "mcp__pogon__merge_pull_request";
 export const mergeTool = {
   name: "merge_pull_request",
   description:
-    "Merges a pull request in any GitHub repo of this Pogon workspace, once the person confirms it. Call it whenever the person asks you to merge, instead of gh pr merge or any other way. Pogon shows the person a card with the pull request, its checks and whether GitHub can merge it, and only their tap merges; the call waits until they answer. GitHub's rules apply: branch protection, required reviews and checks, and the repo's allowed merge methods. When the branch rules require the branch to be up to date with its base, Pogon brings it up to date first and merges once its checks pass again. Leave out method to use the repo's usual one. When checks are still running, the person can choose to merge once they pass. The result says whether it merged (with the merge commit), whether the person turned on merging when checks pass, cancelled, or why GitHub refused.",
+    "Merges a pull request in any GitHub repo of this Pogon workspace, once the person confirms it. Use it when the person wants to confirm the merge themselves; you can also merge directly with gh pr merge. Pogon shows the person a card with the pull request, its checks and whether GitHub can merge it, and only their tap merges; the call waits until they answer. GitHub's rules apply: branch protection, required reviews and checks, and the repo's allowed merge methods. When the branch rules require the branch to be up to date with its base, Pogon brings it up to date first and merges once its checks pass again. Leave out method to use the repo's usual one. When checks are still running, the person can choose to merge once they pass. The result says whether it merged (with the merge commit), whether the person turned on merging when checks pass, cancelled, or why GitHub refused.",
   inputSchema: {
     type: "object",
     properties: {
@@ -25,7 +25,7 @@ export const mergeTool = {
   },
 };
 
-export const mergeLine = `When the person asks you to merge a pull request, call ${mergeToolName} with repo and number, never gh pr merge or git: Pogon asks the person to confirm and merges only when they do.`;
+export const mergeLine = `When the person asks you to merge a pull request, you can merge it with gh pr merge, or call ${mergeToolName} with repo and number to have Pogon ask them to confirm first.`;
 
 export const mergeErrors = {
   notRunning: "This task isn't running in Pogon.",

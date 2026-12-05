@@ -215,6 +215,27 @@ describe("the Claude harness", () => {
     expect(claudeSessionId({})).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("keeps the usage limit's reset time on a failed turn", () => {
+    const local = { place: "local" as const };
+    const limited = {
+      ok: false,
+      summary: "You've hit your session limit",
+    };
+    expect(claudeOutcome(limited, "", local, 1_764_420_000_000)).toEqual({
+      ...limited,
+      limitResetsAt: 1_764_420_000_000,
+    });
+    expect(
+      claudeOutcome(
+        { ok: true, summary: "Done." },
+        "",
+        local,
+        1_764_420_000_000,
+      ),
+    ).toEqual({ ok: true, summary: "Done." });
+    expect(claudeOutcome(limited, "", local)).toEqual(limited);
+  });
+
   it("reads how a run ended", () => {
     const local = { place: "local" as const };
     expect(claudeOutcome({ ok: true, summary: "Done." }, "", local)).toEqual({

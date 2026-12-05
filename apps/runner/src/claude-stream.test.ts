@@ -24,6 +24,22 @@ const assistant = (content: unknown[]) =>
   JSON.stringify({ type: "assistant", message: { content } });
 
 describe("parseStreamLine", () => {
+  it("reads when a rejected usage limit resets", () => {
+    const line = (status: string, resetsAt?: number) =>
+      JSON.stringify({
+        type: "rate_limit_event",
+        rate_limit_info: { status, rateLimitType: "five_hour", resetsAt },
+        session_id: "s1",
+      });
+    expect(parseStreamLine(line("rejected", 1_764_420_000), [api])).toEqual([
+      { kind: "limit", resetsAt: 1_764_420_000_000 },
+    ]);
+    expect(
+      parseStreamLine(line("allowed_warning", 1_764_420_000), [api]),
+    ).toEqual([]);
+    expect(parseStreamLine(line("rejected"), [api])).toEqual([]);
+  });
+
   it("turns the todo list into plan steps", () => {
     const events = parseStreamLine(
       assistant([

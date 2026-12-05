@@ -98,11 +98,29 @@ export function checkoutPush(
     if (published?.startsWith("pogon/")) {
       return { push: { kind: "pogon", branch: published, into } };
     }
-    if (open) return { push: { kind: "pogon", branch: null, into } };
+    if (!current) {
+      if (open) return { push: { kind: "pogon", branch: null, into } };
+      return {
+        error: `Committed on a detached HEAD in your checkout. ${pullRequestHint} to its own pogon/ branch.`,
+      };
+    }
+    const own =
+      current === main
+        ? null
+        : ownInto(current, upstream, main, facts.remembered);
+    if (open) {
+      return {
+        push: { kind: "branch", branch: current, track: !upstream, into: own },
+      };
+    }
+    const pull =
+      current === main
+        ? ", without a pull request"
+        : own
+          ? ` with a pull request into ${own}`
+          : "";
     return {
-      error: current
-        ? `Committed on ${current} in your checkout, which Pogon never pushes. ${pullRequestHint} to its own pogon/ branch with a pull request into ${into ?? main}, and leaves ${current} as it is.`
-        : `Committed on a detached HEAD in your checkout. ${pullRequestHint} to its own pogon/ branch.`,
+      error: `Committed on ${current} in your checkout. ${pullRequestHint} as ${current}${pull}.`,
     };
   }
   const into =
@@ -117,7 +135,7 @@ export function checkoutPush(
   const pull = into ? ` with a pull request into ${into}` : "";
   return {
     error: upstream
-      ? `${current} tracks ${upstream} on GitHub, which Pogon never pushes. ${pullRequestHint} as ${current}${pull}.`
+      ? `Committed on ${current}, which tracks ${upstream} on GitHub. ${pullRequestHint} as ${current}${pull}.`
       : `Committed on ${current}, which isn't on GitHub yet. ${pullRequestHint} as ${current}${pull}.`,
   };
 }
@@ -165,9 +183,7 @@ export function checkoutLine(tree: {
   const push = plan.push;
   if (push.kind === "pogon") {
     const into = push.into ?? state.defaultBranch;
-    const here = state.local
-      ? ` You're on ${state.local}, which Pogon never pushes to.`
-      : "";
+    const here = state.local ? ` You're on ${state.local}.` : "";
     const then = push.branch
       ? `when you finish, Pogon pushes your commits to this task's own branch ${push.branch}, whose pull request goes into ${into}.`
       : `when the person asks for a pull request, Pogon pushes your work to its own branch and opens a pull request into ${into}.`;
@@ -176,6 +192,12 @@ export function checkoutLine(tree: {
   const into = push.into ? ` into ${push.into}` : "";
   if (push.branch === state.published) {
     return `${lead} It is this task's own branch on GitHub: commit there and don't switch branches. When you finish, Pogon pushes ${push.branch}${push.into ? `, whose pull request goes into ${push.into}` : ""}.`;
+  }
+  if (push.branch === state.defaultBranch) {
+    return `${lead} Commit there and don't switch branches. When the person asks for a pull request or a push, Pogon pushes your commits straight to ${push.branch}, without a pull request.`;
+  }
+  if (state.onGitHub) {
+    return `${lead} ${push.branch} is already on GitHub: commit there and don't switch branches. When the person asks for a pull request, Pogon pushes your commits onto ${push.branch} and opens the pull request${into}.`;
   }
   return `${lead} ${push.branch} isn't on GitHub yet: commit there and don't switch branches. When the person asks for a pull request, Pogon pushes ${push.branch} under its own name and opens the pull request${into}.`;
 }
@@ -419,10 +441,17 @@ const checkoutFacts = Effect.fnUntraced(function* (input: {
   } satisfies CheckoutFacts;
 });
 
-function memoryOf(branch: string | null, push: CheckoutPush): CheckoutMemory {
+function memoryOf(
+  branch: string | null,
+  push: CheckoutPush,
+  state: CheckoutState,
+): CheckoutMemory {
+  const shared =
+    branch === state.defaultBranch ||
+    (state.onGitHub && branch === state.local && branch !== state.published);
   return {
     branch,
-    own: push.kind === "branch",
+    own: push.kind === "branch" && !shared,
     ...(push.into ? { base: push.into } : {}),
   };
 }
@@ -444,10 +473,10 @@ export const rememberCheckout = Effect.fnUntraced(function* (
       env,
     }),
   );
-  if ("push" in plan) return memoryOf(current, plan.push);
+  if ("push" in plan) return memoryOf(current, plan.push, state);
   const start = checkoutPush(startFacts(state));
   return "push" in start
-    ? memoryOf(state.local, start.push)
+    ? memoryOf(state.local, start.push, state)
     : ({ branch: state.local, own: false } satisfies CheckoutMemory);
 });
 
@@ -491,6 +520,20 @@ const pullBase = Effect.fnUntraced(function* (
   };
 });
 
+const mainBase = Effect.fnUntraced(function* (
+  path: string,
+  main: string,
+  env: GitEnv,
+) {
+  yield* fetchBranch(path, main, env).pipe(Effect.ignore);
+  const ref = `refs/remotes/origin/${main}`;
+  const known = yield* gitOk(["rev-parse", "--verify", "--quiet", ref], path);
+  return {
+    base: null,
+    empty: known && (yield* ahead(path, ref)) === 0,
+  };
+});
+
 export const publishCheckout = Effect.fnUntraced(function* (input: {
   readonly tree: CheckoutTree;
   readonly taskId: string;
@@ -531,13 +574,16 @@ export const publishCheckout = Effect.fnUntraced(function* (input: {
       input.taskId,
       env,
     ));
-  const target = yield* pullBase(
-    tree.path,
-    state.defaultBranch,
-    push.into,
-    [branch, current ?? ""].filter(Boolean),
-    env,
-  );
+  const target =
+    branch === state.defaultBranch
+      ? yield* mainBase(tree.path, branch, env)
+      : yield* pullBase(
+          tree.path,
+          state.defaultBranch,
+          push.into,
+          [branch, current ?? ""].filter(Boolean),
+          env,
+        );
   if (target.empty) {
     return {
       branch: tree.branch,
@@ -566,8 +612,9 @@ export const publishCheckout = Effect.fnUntraced(function* (input: {
   }
   tree.branch = branch;
   state.published = branch;
-  state.memory = memoryOf(current, push);
-  tree.target = target.base;
+  state.memory = memoryOf(current, push, state);
+  if (target.base) tree.target = target.base;
+  else delete tree.target;
   delete tree.resolved;
   return {
     branch,

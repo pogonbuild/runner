@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import {
   closeCodes,
   type RoomMessage,
@@ -27,6 +28,7 @@ const decodeRoomMessage = Schema.decodeUnknownOption(RoomMessageJson);
 const encodeRunnerMessage = Schema.encodeSync(RunnerMessageJson);
 
 const pingEvery = "15 seconds";
+const watchEvery = "5 seconds";
 const pongTimeout = 40_000;
 const maxBackoffSeconds = 30;
 
@@ -34,6 +36,24 @@ class HeartbeatLost extends Schema.TaggedError<HeartbeatLost>()(
   "HeartbeatLost",
   {},
 ) {}
+
+class NetworkChanged extends Schema.TaggedError<NetworkChanged>()(
+  "NetworkChanged",
+  {},
+) {}
+
+type Interfaces = ReturnType<typeof networkInterfaces>;
+
+export function networkSignature(list: Interfaces = networkInterfaces()) {
+  return Object.entries(list)
+    .flatMap(([name, entries]) =>
+      (entries ?? [])
+        .filter((entry) => !entry.internal && entry.family === "IPv4")
+        .map((entry) => `${name} ${entry.address}`),
+    )
+    .toSorted()
+    .join(",");
+}
 
 export function socketUrl(server: string) {
   const url = new URL("/api/runner/connect", server);
@@ -104,6 +124,7 @@ const session = <R>(
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
+      const network = networkSignature();
       const socket = yield* Socket.makeWebSocket(socketUrl(config.server), {
         headers: { authorization: `Bearer ${config.auth.token}` },
         openTimeout: "10 seconds",
@@ -114,12 +135,19 @@ const session = <R>(
         write(encodeRunnerMessage(message));
       const lastPong = yield* Ref.make(yield* Clock.currentTimeMillis);
       const welcomed = yield* Ref.make(false);
-      const first = yield* refreshHello;
-      yield* Ref.set(hello, first);
-      yield* send(first);
-      for (const message of handlers?.replay ? yield* handlers.replay : []) {
-        yield* send(message);
-      }
+
+      const watchdog = Effect.gen(function* () {
+        while (true) {
+          yield* Effect.sleep(watchEvery);
+          const now = yield* Clock.currentTimeMillis;
+          if (now - (yield* Ref.get(lastPong)) > pongTimeout) {
+            return yield* new HeartbeatLost();
+          }
+          if (networkSignature() !== network) {
+            return yield* new NetworkChanged();
+          }
+        }
+      });
 
       const refresh = Effect.gen(function* () {
         while (true) {
@@ -135,13 +163,10 @@ const session = <R>(
       });
 
       const sampleLoad = loadSampler();
-      const heartbeat = Effect.gen(function* () {
+      const ping = Effect.gen(function* () {
         while (true) {
           yield* Effect.sleep(pingEvery);
           const now = yield* Clock.currentTimeMillis;
-          if (now - (yield* Ref.get(lastPong)) > pongTimeout) {
-            return yield* new HeartbeatLost();
-          }
           const load = yield* Effect.promise(() =>
             sampleLoad().catch(() => null),
           );
@@ -176,15 +201,25 @@ const session = <R>(
       const drain = handlers
         ? Effect.forever(Queue.take(handlers.outbox).pipe(Effect.flatMap(send)))
         : Effect.never;
-      return yield* Effect.raceFirst(
-        read,
-        Effect.raceFirst(heartbeat, Effect.raceFirst(refresh, drain)),
-      );
+      const run = Effect.gen(function* () {
+        const first = yield* refreshHello;
+        yield* Ref.set(hello, first);
+        yield* send(first);
+        for (const message of handlers?.replay ? yield* handlers.replay : []) {
+          yield* send(message);
+        }
+        return yield* Effect.raceFirst(
+          read,
+          Effect.raceFirst(ping, Effect.raceFirst(refresh, drain)),
+        );
+      });
+      return yield* Effect.raceFirst(watchdog, run);
     }),
   );
 
 function describeDrop(error: unknown) {
   if (error instanceof HeartbeatLost) return "heartbeat lost";
+  if (error instanceof NetworkChanged) return "network changed";
   if (Socket.isSocketError(error)) {
     const reason = error.reason;
     if (reason._tag === "SocketCloseError") return `closed ${reason.code}`;
@@ -243,6 +278,7 @@ export const runLink = Effect.fn("runLink")(function* <R>(
         return yield* new RunnerRevoked();
       }
     }
+    if (error instanceof NetworkChanged) yield* Ref.set(attempts, 0);
     const attempt = yield* Ref.updateAndGet(attempts, (count) => count + 1);
     const jitter = yield* Random.nextBetween(0.8, 1.2);
     const seconds = Math.min(maxBackoffSeconds, 2 ** (attempt - 1)) * jitter;

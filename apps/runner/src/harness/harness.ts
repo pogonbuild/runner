@@ -137,6 +137,7 @@ export type HarnessOutcome = {
   readonly summary: string;
   readonly missingSession?: boolean;
   readonly signedOut?: boolean;
+  readonly limitResetsAt?: number;
   readonly usage?: TokenUsage;
   readonly cost?: number;
   readonly overBudget?: boolean;

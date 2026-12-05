@@ -5,6 +5,7 @@ import {
   browserModifier,
 } from "@pogon/protocol";
 import { describe, expect, it } from "vite-plus/test";
+import { pickCopy } from "./browser-pick";
 import {
   browserEndpoint,
   type BrowserViewDeps,
@@ -558,6 +559,143 @@ describe("input from the person", () => {
   });
 });
 
+describe("pointing at an element", () => {
+  const described = {
+    tag: "button",
+    selector: "main form > button.primary",
+    text: "Save",
+    attributes: { type: "submit" },
+    styles: { "font-size": "14px" },
+    box: { x: 380, y: 140, width: 40, height: 20 },
+    component: "SaveButton",
+    source: { file: "src/settings/form.tsx", line: 42 },
+    scroll: { x: 0, y: 500 },
+    viewport: { width: 800, height: 600 },
+    framed: false,
+  };
+
+  async function pointable() {
+    const time = clock();
+    const sockets: FakeSocket[] = [];
+    const view = watchBrowser(
+      async () => ({ port: 4100, path: "/devtools/browser/x1" }),
+      { state: () => undefined, frame: () => undefined },
+      {
+        connect: (url) => {
+          const socket = new FakeSocket(url);
+          sockets.push(socket);
+          return socket;
+        },
+        ...time,
+      },
+    );
+    await settle();
+    const socket = sockets[0]!;
+    socket.open();
+    socket.event("Target.targetCreated", {
+      targetInfo: {
+        targetId: "p1",
+        type: "page",
+        url: "http://localhost:5173/settings",
+        title: "Settings",
+      },
+    });
+    await settle();
+    const session = socket.sessionFor("p1");
+    return { time, view, socket, session };
+  }
+
+  const showFrame = (socket: FakeSocket, session: string | undefined) =>
+    socket.event(
+      "Page.screencastFrame",
+      {
+        data: "anBn",
+        sessionId: 1,
+        metadata: { deviceWidth: 800, deviceHeight: 600, pageScaleFactor: 1 },
+      },
+      session,
+    );
+
+  it("reads the element under the point and crops a screenshot of it", async () => {
+    const { view, socket, session } = await pointable();
+    expect(await view.pick(0.5, 0.25)).toEqual({ error: pickCopy.noPage });
+    showFrame(socket, session);
+    socket.answers = {
+      "DOM.getNodeForLocation": { backendNodeId: 7 },
+      "DOM.resolveNode": { object: { objectId: "o1" } },
+      "Runtime.callFunctionOn": { result: { value: described } },
+      "Page.captureScreenshot": { data: "/9j/4AAQSkZJRg==" },
+    };
+    const picked = await view.pick(0.5, 0.25, (text) =>
+      text.replace(/^Save$/, "[secret]"),
+    );
+    expect(picked).toEqual({
+      element: {
+        url: "http://localhost:5173/settings",
+        tag: "button",
+        selector: "main form > button.primary",
+        text: "[secret]",
+        attributes: { type: "submit" },
+        box: { x: 380, y: 140, width: 40, height: 20 },
+        styles: { "font-size": "14px" },
+        component: "SaveButton",
+        source: { file: "src/settings/form.tsx", line: 42 },
+      },
+      image: "/9j/4AAQSkZJRg==",
+    });
+    const sent = (method: string) =>
+      socket.sent.filter((entry) => entry.method === method);
+    expect(sent("DOM.getNodeForLocation")[0]).toMatchObject({
+      params: { x: 400, y: 150, includeUserAgentShadowDOM: false },
+      sessionId: session,
+    });
+    expect(sent("Runtime.callFunctionOn")[0]?.params).toMatchObject({
+      objectId: "o1",
+      returnByValue: true,
+    });
+    expect(
+      String(sent("Runtime.callFunctionOn")[0]?.params.functionDeclaration),
+    ).toContain("__reactFiber$");
+    expect(sent("Runtime.releaseObject")[0]?.params).toEqual({
+      objectId: "o1",
+    });
+    expect(sent("Page.captureScreenshot")[0]?.params).toEqual({
+      format: "jpeg",
+      quality: 80,
+      clip: { x: 364, y: 624, width: 72, height: 52, scale: 1 },
+      captureBeyondViewport: false,
+    });
+    await view.pick(0.1, 0.1);
+    expect(sent("DOM.enable")).toHaveLength(1);
+    view.stop();
+  });
+
+  it("says when there's nothing there", async () => {
+    const { view, socket, session } = await pointable();
+    showFrame(socket, session);
+    expect(await view.pick(0.5, 0.5)).toEqual({ error: pickCopy.nothing });
+    socket.answers = {
+      "DOM.getNodeForLocation": { backendNodeId: 7 },
+      "DOM.resolveNode": { object: { objectId: "o1" } },
+      "Runtime.callFunctionOn": { exceptionDetails: { text: "boom" } },
+    };
+    expect(await view.pick(0.5, 0.5)).toEqual({ error: pickCopy.unreadable });
+    view.stop();
+    expect(await view.pick(0.5, 0.5)).toEqual({ error: pickCopy.closed });
+  });
+
+  it("gives up after five seconds", async () => {
+    const { time, view, socket, session } = await pointable();
+    showFrame(socket, session);
+    socket.answers = { "DOM.getNodeForLocation": null };
+    const picked = view.pick(0.5, 0.5);
+    await settle();
+    time.advance(5_000);
+    expect(await picked).toEqual({ error: pickCopy.slow });
+    view.stop();
+  });
+});
+
 async function settle() {
   for (let index = 0; index < 10; index++) await Promise.resolve();
 }
@@ -573,6 +711,7 @@ class FakeSocket {
     params: Record<string, unknown>;
     sessionId?: string;
   }[] = [];
+  answers: Record<string, Record<string, unknown> | null> = {};
   private sessions = new Map<string, string>();
 
   constructor(readonly url: string) {}
@@ -599,6 +738,9 @@ class FakeSocket {
       result.windowId = 1;
       result.bounds = { width: 1280, height: 800 };
     }
+    const answer = this.answers[message.method];
+    if (answer === null) return;
+    if (answer) Object.assign(result, answer);
     queueMicrotask(() =>
       this.onmessage?.({ data: JSON.stringify({ id: message.id, result }) }),
     );

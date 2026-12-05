@@ -147,6 +147,117 @@ describe("browser view messages", () => {
   });
 });
 
+const picked = {
+  url: "http://localhost:5173/settings",
+  tag: "button",
+  selector: "main form > button.primary",
+  text: "Save changes",
+  attributes: { class: "primary", type: "submit", "aria-label": "Save" },
+  box: { x: 640, y: 412.5, width: 120, height: 36 },
+  styles: { "font-size": "14px", color: "rgb(255, 255, 255)" },
+  component: "SaveButton",
+  source: { file: "src/settings/form.tsx", line: 42, column: 7 },
+};
+
+describe("pointing at an element", () => {
+  it("rides the browser input as BrowserPick", () => {
+    const pick = { _tag: "BrowserPick", requestId: "r-1", x: 0.25, y: 1 };
+    expect(decodeInput(JSON.stringify(pick))).toEqual(Option.some(pick));
+    for (const input of [
+      { ...pick, x: 1.5 },
+      { ...pick, requestId: "" },
+      { ...pick, requestId: "x".repeat(65) },
+      { ...pick, requestId: "a b" },
+    ]) {
+      expect(Option.isNone(decodeInput(JSON.stringify(input)))).toBe(true);
+    }
+  });
+
+  it("carries the element back from the runner and to the viewer", () => {
+    const message = {
+      _tag: "TaskBrowserPicked",
+      taskId: "t1",
+      requestId: "r-1",
+      element: picked,
+      image: "/9j/4AAQSkZJRg==",
+    };
+    expect(decodeRunner(JSON.stringify(message))).toEqual(Option.some(message));
+    const viewer = {
+      _tag: "BrowserViewerPicked",
+      requestId: "r-1",
+      error: "There's no element there to point at.",
+    };
+    expect(decodeViewer(JSON.stringify(viewer))).toEqual(Option.some(viewer));
+  });
+
+  it("keeps only the allowed attributes and styles", () => {
+    const decoded = decodeRunner(
+      JSON.stringify({
+        _tag: "TaskBrowserPicked",
+        taskId: "t1",
+        requestId: "r-1",
+        element: {
+          ...picked,
+          attributes: { ...picked.attributes, onclick: "steal()", value: "pw" },
+          styles: { ...picked.styles, content: "'hi'" },
+        },
+      }),
+    );
+    expect(Option.isSome(decoded)).toBe(true);
+    const element = Option.isSome(decoded)
+      ? (decoded.value as { element?: typeof picked }).element
+      : undefined;
+    expect(Object.keys(element?.attributes ?? {}).sort()).toEqual([
+      "aria-label",
+      "class",
+      "type",
+    ]);
+    expect(Object.keys(element?.styles ?? {}).sort()).toEqual([
+      "color",
+      "font-size",
+    ]);
+  });
+
+  it("refuses an element over its caps", () => {
+    for (const element of [
+      { ...picked, url: "x".repeat(2_001) },
+      { ...picked, selector: "x".repeat(301) },
+      { ...picked, text: "x".repeat(301) },
+      { ...picked, tag: "Button" },
+      { ...picked, attributes: { class: "x".repeat(201) } },
+      { ...picked, attributes: { title: "x".repeat(201) } },
+      { ...picked, styles: { color: "x".repeat(201) } },
+      { ...picked, component: "x".repeat(101) },
+      { ...picked, source: { file: "x".repeat(301), line: 1 } },
+      { ...picked, source: { file: "a.tsx", line: 0 } },
+      { ...picked, box: { x: 0, y: 0, width: -1, height: 1 } },
+    ]) {
+      const message = {
+        _tag: "TaskBrowserPicked",
+        taskId: "t1",
+        requestId: "r-1",
+        element,
+      };
+      expect(Option.isNone(decodeRunner(JSON.stringify(message)))).toBe(true);
+    }
+  });
+
+  it("refuses a screenshot that isn't base64 or is too large", () => {
+    for (const image of [
+      "not base64!",
+      "A".repeat(Math.ceil(1_000_000 / 3) * 4 + 4),
+    ]) {
+      const message = {
+        _tag: "BrowserViewerPicked",
+        requestId: "r-1",
+        element: picked,
+        image,
+      };
+      expect(Option.isNone(decodeViewer(JSON.stringify(message)))).toBe(true);
+    }
+  });
+});
+
 describe("browser limits", () => {
   it("clamps the viewport to a size Chrome renders well", () => {
     expect(clampViewport(5_000, 100)).toEqual({ width: 1920, height: 300 });

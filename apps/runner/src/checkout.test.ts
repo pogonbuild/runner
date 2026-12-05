@@ -238,98 +238,75 @@ describe("publishing your own checkout", { timeout: spawnTimeout }, () => {
     expect(sh(checkout, "rev-parse", "HEAD")).toBe(ours);
   });
 
-  it("pushes work on the default branch to a pogon branch and leaves main alone", async () => {
+  it("pushes work on the default branch straight to main when asked, with no pull request", async () => {
     const { origin, checkout } = setup("default-branch");
     const main = sh(origin, "rev-parse", "refs/heads/main");
     const head = commit(checkout, "auth.ts", "check the token\n");
     const { tree } = await prepare(checkout);
-    expect(tree.branch).toBe("");
+    expect(tree.branch).toBe("main");
     expect(tree.from).toBe("main");
     const refused = await finish(tree);
     expect(refused.error).toBe(
-      `Committed on main in your checkout, which Pogon never pushes. ${hint} to its own pogon/ branch with a pull request into main, and leaves main as it is.`,
+      `Committed on main in your checkout. ${hint} as main, without a pull request.`,
     );
+    expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(main);
     const done = await open(tree);
-    expect(done.error).toBeNull();
-    expect(done.branch).toBe(publish);
-    expect(done.base).toBe("main");
-    expect(sh(origin, "rev-parse", `refs/heads/${publish}`)).toBe(head);
-    expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(main);
+    expect(done).toEqual({
+      branch: "main",
+      error: null,
+      base: null,
+      head,
+      empty: false,
+    });
+    expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(head);
     expect(sh(checkout, "symbolic-ref", "--short", "HEAD")).toBe("main");
-    expect(sh(checkout, "rev-parse", "main")).toBe(head);
-    expect(tryRef(checkout, `refs/heads/${publish}`)).toBeNull();
-    const next = commit(checkout, "auth.ts", "check the token twice\n");
-    expect((await finish(tree)).error).toBeNull();
-    expect(sh(origin, "rev-parse", `refs/heads/${publish}`)).toBe(next);
-    expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(main);
-    const later = await prepare(checkout, { ...target, branch: publish });
-    expect(later.tree.branch).toBe(publish);
-    expect(later.tree.checkout?.published).toBe(publish);
+    expect(tryRef(origin, `refs/heads/${publish}`)).toBeNull();
+    commit(checkout, "auth.ts", "check the token twice\n");
+    expect((await finish(tree)).error).toBe(
+      `Committed on main in your checkout. ${hint} as main, without a pull request.`,
+    );
+    expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(head);
   });
 
-  it("never pushes prod, and opens its pull request from a pogon branch into prod", async () => {
+  it("pushes prod itself when asked, and keeps pushing it on follow-ups", async () => {
     const { origin, checkout, prod, main } = onProd("prod");
     const { tree } = await prepare(checkout);
-    expect(tree.branch).toBe("");
+    expect(tree.branch).toBe("prod");
     expect(tree.from).toBe("prod");
     expect(tree.checkout).toMatchObject({ upstream: "prod", onGitHub: true });
     expect(repoLine(tree)).toContain(
-      "You're on prod, which Pogon never pushes to. Commit here, or make your own branch with git checkout -b; when the person asks for a pull request, Pogon pushes your work to its own branch and opens a pull request into prod.",
+      "prod is already on GitHub: commit there and don't switch branches. When the person asks for a pull request, Pogon pushes your commits onto prod and opens the pull request.",
     );
     const head = commit(checkout, "auth.ts", "check the token\n");
     const end = await finish(tree);
     expect(end.error).toBe(
-      `Committed on prod in your checkout, which Pogon never pushes. ${hint} to its own pogon/ branch with a pull request into prod, and leaves prod as it is.`,
+      `Committed on prod in your checkout. ${hint} as prod.`,
     );
     expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(prod);
-    expect(tryRef(origin, `refs/heads/${publish}`)).toBeNull();
     const done = await open(tree);
     expect(done).toEqual({
-      branch: publish,
+      branch: "prod",
       error: null,
-      base: "prod",
+      base: "main",
       head,
       empty: false,
     });
-    expect(sh(origin, "rev-parse", `refs/heads/${publish}`)).toBe(head);
-    expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(prod);
+    expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(head);
     expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(main);
-    expect(sh(checkout, "symbolic-ref", "--short", "HEAD")).toBe("prod");
-    expect(sh(checkout, "rev-parse", "prod")).toBe(head);
-    expect(tryRef(checkout, `refs/heads/${publish}`)).toBeNull();
-    const [change] = await runEffect(repoChanges([tree]));
-    expect(change).toMatchObject({
-      branch: publish,
-      base: "prod",
-      from: "prod",
-    });
+    expect(tryRef(origin, `refs/heads/${publish}`)).toBeNull();
     const next = commit(checkout, "auth.ts", "check the token twice\n");
     expect(await finish(tree)).toMatchObject({
-      branch: publish,
-      error: null,
-      base: "prod",
-    });
-    expect(sh(origin, "rev-parse", `refs/heads/${publish}`)).toBe(next);
-    expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(prod);
-    expect(await remember(tree)).toEqual({
       branch: "prod",
-      own: false,
-      base: "prod",
+      error: null,
     });
+    expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(next);
+    expect(await remember(tree)).toEqual({ branch: "prod", own: true });
   });
 
-  it("reuses the pogon branch on a follow-up and still leaves prod alone", async () => {
+  it("keeps a pogon branch the task already published on a follow-up", async () => {
     const { origin, checkout, prod, main } = onProd("prod-follow-up");
     commit(checkout, "auth.ts", "check the token\n");
-    const first = await prepare(checkout);
-    await open(first.tree);
-    const memory = await remember(first.tree);
-    const later = await prepare(
-      checkout,
-      { ...target, branch: publish },
-      memory,
-    );
-    expect(later.tree.branch).toBe(publish);
+    const later = await prepare(checkout, { ...target, branch: publish });
     expect(later.tree.checkout?.published).toBe(publish);
     expect(repoLine(later.tree)).toContain(
       `when you finish, Pogon pushes your commits to this task's own branch ${publish}, whose pull request goes into prod.`,
@@ -345,19 +322,16 @@ describe("publishing your own checkout", { timeout: spawnTimeout }, () => {
     expect(sh(origin, "rev-parse", `refs/heads/${publish}`)).toBe(next);
     expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(prod);
     expect(sh(origin, "rev-parse", "refs/heads/main")).toBe(main);
-    expect(
-      sh(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads"),
-    ).toBe(["main", publish, "prod"].sort().join("\n"));
   });
 
-  it("publishes from Push and open PR after the run, by what the runner remembers, never to prod", async () => {
-    const { dir, origin, checkout, prod } = onProd("prod-later");
+  it("publishes from Push and open PR after the run, by what the runner remembers", async () => {
+    const { dir, origin, checkout } = onProd("prod-later");
     const run = await prepare(checkout);
     const head = commit(checkout, "auth.ts", "check the token\n");
     await finish(run.tree);
     const folder = join(dir, "task");
     const memory = await remember(run.tree);
-    expect(memory).toEqual({ branch: "prod", own: false, base: "prod" });
+    expect(memory).toEqual({ branch: "prod", own: false });
     await runEffect(saveMemory(folder, { "northwind/api": memory }));
     const saved = (await runEffect(loadMemory(folder)))["northwind/api"];
     expect(saved).toEqual(memory);
@@ -374,14 +348,8 @@ describe("publishing your own checkout", { timeout: spawnTimeout }, () => {
       }),
     ).toBeNull();
     const done = await open(later.tree, false);
-    expect(done).toEqual({
-      branch: publish,
-      error: null,
-      base: "prod",
-      head,
-      empty: false,
-    });
-    expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(prod);
+    expect(done).toMatchObject({ branch: "prod", error: null, head });
+    expect(sh(origin, "rev-parse", "refs/heads/prod")).toBe(head);
     const legacy = await prepare(checkout, reported, undefined, false);
     expect(legacy.tree.checkout?.published).toBeUndefined();
     sh(checkout, "checkout", "-q", "-b", "develop");
@@ -482,6 +450,7 @@ describe("publishing your own checkout", { timeout: spawnTimeout }, () => {
     sh(seed, "push", "-q", "origin", publish);
     const theirs = sh(origin, "rev-parse", `refs/heads/${publish}`);
     const head = commit(checkout, "auth.ts", "check the token\n");
+    sh(checkout, "checkout", "-q", "--detach");
     const { tree } = await prepare(checkout);
     const done = await open(tree);
     const suffixed = suffixedBranch(publish, taskId);
@@ -545,7 +514,7 @@ describe("publishing your own checkout", { timeout: spawnTimeout }, () => {
     expect(tryRef(origin, "refs/heads/feature/export-csv")).not.toBeNull();
   });
 
-  it("leaves a teammate's branch alone, even when it moved on GitHub", async () => {
+  it("pushes a teammate's branch under its own name, but never over their newer commits", async () => {
     const { seed, origin, checkout } = setup("teammate");
     sh(checkout, "checkout", "-q", "-b", "portal/join-api");
     commit(checkout, "join.ts", "first\n");
@@ -564,18 +533,14 @@ describe("publishing your own checkout", { timeout: spawnTimeout }, () => {
     const { tree } = await prepare(checkout);
     expect(tree.checkout?.onGitHub).toBe(true);
     const ours = commit(checkout, "join.ts", "ours\n");
-    expect((await finish(tree)).error).toContain(
-      "Committed on portal/join-api in your checkout, which Pogon never pushes.",
+    expect((await finish(tree)).error).toBe(
+      `Committed on portal/join-api in your checkout. ${hint} as portal/join-api.`,
     );
     const done = await open(tree);
-    expect(done).toMatchObject({
-      branch: publish,
-      error: null,
-      base: "portal/join-api",
-      head: ours,
-    });
+    expect(done.branch).toBe("portal/join-api");
+    expect(done.error).not.toBeNull();
     expect(sh(origin, "rev-parse", "refs/heads/portal/join-api")).toBe(theirs);
-    expect(sh(origin, "rev-parse", `refs/heads/${publish}`)).toBe(ours);
+    expect(tryRef(origin, `refs/heads/${publish}`)).toBeNull();
     expect(sh(checkout, "rev-parse", "HEAD")).toBe(ours);
     expect(sh(checkout, "symbolic-ref", "--short", "HEAD")).toBe(
       "portal/join-api",

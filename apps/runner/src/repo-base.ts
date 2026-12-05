@@ -549,7 +549,13 @@ export const hooklessPush: Readonly<Record<string, string>> = {
 };
 
 export const pushBranch = (
-  tree: { path: string; branch: string; track?: boolean; sha?: string },
+  tree: {
+    path: string;
+    branch: string;
+    track?: boolean;
+    sha?: string;
+    lease?: string;
+  },
   env: GitEnv,
 ) =>
   run(
@@ -559,6 +565,9 @@ export const pushBranch = (
       "--no-verify",
       "--porcelain",
       ...(tree.track ? ["--set-upstream"] : []),
+      ...(tree.lease
+        ? [`--force-with-lease=refs/heads/${tree.branch}:${tree.lease}`]
+        : []),
       "origin",
       `${tree.sha ?? "HEAD"}:refs/heads/${tree.branch}`,
     ],

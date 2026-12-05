@@ -25,6 +25,7 @@ import { showUiToolName } from "./show-ui";
 import { waitingOnToolName } from "./waiting-on";
 import { scheduleDisallowed, scheduleToolName } from "./schedule";
 import { reportFindingsToolName } from "./flow-steps";
+import { houseRulesPrompt } from "./house-rules";
 
 export const allowedTools = [
   planToolName,
@@ -214,14 +215,7 @@ export const saferAsk = [
   ...secretFiles.map((pattern) => `Read(//**/${pattern})`),
 ];
 
-export const disallowedTools = [
-  "Bash(git push:*)",
-  "Bash(git worktree add:*)",
-  "EnterWorktree",
-  "ExitWorktree",
-];
-
-export const mergeDisallowed = ["Bash(gh pr merge:*)"];
+export const disallowedTools = ["Bash(git push:*)"];
 
 export const workflowToolName = "Workflow";
 
@@ -326,6 +320,7 @@ const permissionModes = {
   ask: "default",
   edits: "acceptEdits",
   plan: "plan",
+  review: "auto",
   auto: "acceptEdits",
 } satisfies Record<PermissionMode, string>;
 
@@ -349,7 +344,6 @@ export type ClaudeRun = {
   readonly memory?: string;
   readonly browser?: McpStdioServer;
   readonly workspace?: WorkspaceServer;
-  readonly merges?: boolean;
   readonly schedules?: boolean;
   readonly safer?: boolean;
   readonly foreignCode?: boolean;
@@ -424,6 +418,8 @@ export function claudeArgs(run: ClaudeRun, filesDir: string) {
     "--output-format",
     "stream-json",
     "--verbose",
+    "--append-system-prompt",
+    houseRulesPrompt,
     ...(run.resume && run.fork
       ? [
           "--resume",
@@ -453,7 +449,6 @@ export function claudeArgs(run: ClaudeRun, filesDir: string) {
     join(filesDir, claudeSettingsFile),
     "--disallowedTools",
     ...disallowedTools,
-    ...(run.merges ? mergeDisallowed : []),
     ...(run.schedules ? scheduleDisallowed : []),
     ...(run.readOnly ? readOnlyDisallowed : []),
     "--allowedTools",

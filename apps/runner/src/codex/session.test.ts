@@ -253,6 +253,19 @@ describe("codexPolicy", () => {
     });
   });
 
+  it("lets Codex's own reviewer answer asks in Auto review, never when safer", () => {
+    expect(codexPolicy("review")).toMatchObject({
+      mode: "review",
+      approvalPolicy: "on-request",
+      sandbox: "workspace-write",
+      reviewer: "auto_review",
+    });
+    expect(codexPolicy("edits").reviewer).toBeUndefined();
+    const safer = codexPolicy("review", { safer: true });
+    expect(safer.mode).toBe("edits");
+    expect(safer.reviewer).toBeUndefined();
+  });
+
   it("turns auto into edits, asks before commands and cuts the network when safer", () => {
     const policy = codexPolicy("auto", { safer: true });
     expect(policy).toMatchObject({

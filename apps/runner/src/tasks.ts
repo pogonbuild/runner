@@ -38,11 +38,13 @@ import {
   type StartPreview,
   type StopPreview,
   type BrowserControl,
+  type BrowserPick,
   type BrowserViewFrame,
   type BrowserViewState,
   type BrowserViewStatus,
   browserNavigable,
   isBrowserTool,
+  type TaskBrowserPicked,
   type TaskBrowserView,
   type WatchBrowser,
   type StopBackgroundWork,
@@ -103,6 +105,7 @@ import {
   removeStaleProfiles,
   sandboxWorks,
 } from "./browser";
+import { pickCopy, type PickResult, pickReply } from "./browser-pick";
 import { type BrowserView, watchBrowser } from "./browser-view";
 import { chromeKeeper } from "./chrome";
 import { foreignCheckout } from "./claude-args";
@@ -252,7 +255,12 @@ import {
   retargetToolName,
 } from "./retarget";
 import { runMasker, taskMasks } from "./mask";
-import { type ApproveAnswer, pullRequestToolName, startMcpServer } from "./mcp";
+import {
+  type ApproveAnswer,
+  describePullToolName,
+  pullRequestToolName,
+  startMcpServer,
+} from "./mcp";
 import {
   buildRepairNote,
   buildStartLines,
@@ -269,10 +277,13 @@ import {
   laterAnswer,
   openedAnswer,
   openRefused,
+  pushedAnswer,
   type OwnPull,
   pullRequestAnswer,
   pullRequestErrors,
+  pullDescriptionLine,
   pullRequestWait,
+  readDescription,
   readPullAsk,
   readPullRequest,
 } from "./pull-request";
@@ -1267,10 +1278,10 @@ function addRepoLines(worktrees: ReadonlyArray<PromptTree>, addRepo: boolean) {
 }
 
 const keepHere =
-  "Do not push, open pull requests, change git remotes or make other git worktrees yourself: Pogon publishes from these folders only.";
+  "Do not push, open pull requests or change git remotes yourself: Pogon publishes from these folders only.";
 
 const pushHere =
-  "Don't run git push, change git remotes or make other git worktrees yourself: Pogon pushes from these folders only, and opens every pull request for you.";
+  "Don't run git push or change git remotes yourself: Pogon pushes from these folders, to any branch you ask for, and opens every pull request for you.";
 
 export const anyPullLine = `Call ${pullRequestToolName} for every pull request the person asks for, and give them each link it returns, or the reason Pogon gives. For this task's work, leave out head (pass base to pick the branch it goes into). For any other pull request, in this task's repos or any other repo of this workspace, pass repo, head and base, plus at when head is a new branch Pogon should create at a branch, tag or commit: a release candidate like release/prod-2026-11-18 at main into prod, once per repo.`;
 
@@ -1283,28 +1294,31 @@ export function gitDuty(
   const own =
     worktrees.length > 0 && worktrees.every((tree) => Boolean(tree.checkout));
   if (allLocal(worktrees)) return localDuty;
+  const describe = pullDescriptionLine(describePullToolName);
   if (now && anyPull) {
     return [
       pushHere,
       own
-        ? "This task works in the person's own checkout, so when you finish Pogon pushes only a branch this task already published, never the default branch or another branch that was already on GitHub, and opens no pull request unless the person asks for one."
+        ? "This task works in the person's own checkout, so when you finish Pogon pushes only a branch this task already published, and opens no pull request unless the person asks for one. When they ask for one, Pogon pushes the branch the checkout is on, the default branch too."
         : "When you finish, Pogon pushes your work and opens the pull requests, as drafts by default.",
       anyPullLine,
+      describe,
     ].join(" ");
   }
   if (now) {
     return [
       keepHere,
       own
-        ? "This task works in the person's own checkout, so when you finish Pogon pushes only a branch this task already published, never the default branch or another branch that was already on GitHub, and opens no pull request unless the person asks for one."
+        ? "This task works in the person's own checkout, so when you finish Pogon pushes only a branch this task already published, and opens no pull request unless the person asks for one. When they ask for one, Pogon pushes the branch the checkout is on, the default branch too."
         : "When you finish, Pogon pushes your work and opens the pull requests, as drafts by default.",
       `When the person asks for a pull request, call ${pullRequestToolName} with ready set to true for one ready for review, or false for a draft. Pogon pushes the work and opens the pull request right away, and the tool returns its link: give the person that link, or the reason Pogon gives when it can't open one.`,
+      describe,
     ].join(" ");
   }
   if (own) {
-    return `${keepHere} This task works in the person's own checkout: when you finish, Pogon pushes only a branch this task already published, never the default branch or another branch that was already on GitHub, and links its open pull request, but it can't open one. If the person asks for a pull request, tell them to open it on GitHub.`;
+    return `${keepHere} This task works in the person's own checkout: when you finish, Pogon pushes only a branch this task already published, and links its open pull request, but it can't open one. If the person asks for a pull request, tell them to open it on GitHub.`;
   }
-  return `${keepHere} Pogon pushes your work and opens the pull requests after you finish, as drafts by default. If the person asks for the pull request to be opened for review, or not as a draft, call ${pullRequestToolName} with ready set to true${followUp ? " and tell them Pogon will do it when you finish." : "."}`;
+  return `${keepHere} Pogon pushes your work and opens the pull requests after you finish, as drafts by default. If the person asks for the pull request to be opened for review, or not as a draft, call ${pullRequestToolName} with ready set to true${followUp ? " and tell them Pogon will do it when you finish." : "."} ${describe}`;
 }
 
 function waitingLines(tool: boolean, waiting: string | undefined) {
@@ -1677,6 +1691,7 @@ export const makeTaskManager = Effect.fnUntraced(function* (
     const entry: { view: BrowserView } = {
       view: {
         input: () => undefined,
+        pick: async () => ({ error: pickCopy.closed }),
         driver: () => undefined,
         stop: () => undefined,
       },
@@ -1949,6 +1964,7 @@ export const makeTaskManager = Effect.fnUntraced(function* (
     });
 
   const ready = new Map<string, boolean>();
+  const described = new Map<string, string>();
   const mcp = startMcpServer({
     reports: (taskId) => live.get(taskId)?.run?.message.step?.report === true,
     readOnly: (taskId) => readOnlyStep(live.get(taskId)?.run?.message.step),
@@ -1969,8 +1985,30 @@ export const makeTaskManager = Effect.fnUntraced(function* (
       Effect.runPromise(
         scheduleNow(taskId, input).pipe(Effect.provideContext(services)),
       ).catch(() => ({ ok: false, text: scheduleErrors.failed })),
-    pullRequest: (taskId, input) => {
+    describePull: (taskId, input) => {
+      if (!live.has(taskId)) {
+        return { ok: false, text: pullRequestErrors.notRunning };
+      }
+      const description = readDescription(input);
+      if (!description) {
+        return {
+          ok: false,
+          text: "Pass description with the pull request's description.",
+        };
+      }
+      described.set(taskId, description);
+      return {
+        ok: true,
+        text: "Pogon will use this description for the task's pull requests.",
+      };
+    },
+    pullRequest: (taskId, given) => {
       const task = live.get(taskId);
+      const kept = described.get(taskId);
+      const input =
+        kept && readPullRequest(given).summary === undefined
+          ? { ...given, description: kept }
+          : given;
       if (!task) {
         return Promise.resolve({
           ok: false,
@@ -2220,10 +2258,29 @@ export const makeTaskManager = Effect.fnUntraced(function* (
         sendView(taskId, "idle", undefined, browserNotStarted);
       }
     });
+  const pickElement = (taskId: string, input: BrowserPick) => {
+    const reply = (result: PickResult) =>
+      Queue.offerUnsafe(
+        outbox,
+        pickReply(taskId, input.requestId, result) satisfies TaskBrowserPicked,
+      );
+    const entry = views.get(taskId);
+    if (!entry) {
+      reply({ error: pickCopy.closed });
+      return;
+    }
+    entry.view
+      .pick(input.x, input.y, (text) => masks.get(taskId)?.mask(text) ?? text)
+      .then(reply, () => reply({ error: pickCopy.unreadable }));
+  };
   const controlBrowser = (message: BrowserControl) =>
     Effect.gen(function* () {
       const { taskId, input } = message;
       if (!safeSegment(taskId)) return;
+      if (input._tag === "BrowserPick") {
+        pickElement(taskId, input);
+        return;
+      }
       if (input._tag === "BrowserNavigate") {
         const url = browserNavigable(input.url);
         if (!url) return;
@@ -3059,6 +3116,7 @@ export const makeTaskManager = Effect.fnUntraced(function* (
       ...(asked.summary ? { summary: asked.summary } : {}),
     });
     if (!reply) return { ok: false, text: pullRequestErrors.quiet };
+    if (reply.pushed) return { ok: true, text: pushedAnswer(reply.pushed) };
     if (!reply.pull) {
       return {
         ok: false,
@@ -3092,8 +3150,6 @@ export const makeTaskManager = Effect.fnUntraced(function* (
       repo: tree.repo,
       sha: message.sha,
       branch,
-      own: [tree.branch, tree.publish],
-      kept: treeBases(tree),
       env,
       secret: (text) => Boolean(masker && masker.mask(text) !== text),
       onPush: (target) =>
@@ -3389,7 +3445,13 @@ export const makeTaskManager = Effect.fnUntraced(function* (
         summary: outcome.summary || (outcome.ok ? "Done." : "The run failed."),
         changes,
         ...(outcome.signedOut ? { signedOut: true } : {}),
+        ...(!outcome.ok && outcome.limitResetsAt !== undefined
+          ? { limitResetsAt: outcome.limitResetsAt }
+          : {}),
         ...(ready.get(message.taskId) ? { ready: true } : {}),
+        ...(described.has(message.taskId)
+          ? { pullDescription: described.get(message.taskId) }
+          : {}),
         ...(outcome.usage ? { usage: outcome.usage } : {}),
         ...(edits ? { edits } : {}),
         ...(outcome.cost !== undefined ? { cost: outcome.cost } : {}),
@@ -3419,6 +3481,7 @@ export const makeTaskManager = Effect.fnUntraced(function* (
       Effect.ensuring(
         Effect.sync(() => {
           ready.delete(received.taskId);
+          described.delete(received.taskId);
           for (const dir of claims.get(received.taskId) ?? []) {
             inCheckouts.delete(dir);
           }

@@ -13,6 +13,8 @@ const ErrorBody = Schema.Struct({ error: Schema.String });
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
 const SignedOut = Schema.Struct({ ok: Schema.Boolean });
 
+export const requestTimeout = "20 seconds";
+
 const execute = Effect.fnUntraced(function* <S extends Schema.Constraint>(
   server: string,
   request: HttpClientRequest.HttpClientRequest,
@@ -21,7 +23,10 @@ const execute = Effect.fnUntraced(function* <S extends Schema.Constraint>(
   const client = yield* HttpClient.HttpClient;
   const response = yield* client
     .execute(request.pipe(HttpClientRequest.acceptJson))
-    .pipe(Effect.mapError(() => new ServerUnreachable({ server })));
+    .pipe(
+      Effect.timeout(requestTimeout),
+      Effect.mapError(() => new ServerUnreachable({ server })),
+    );
   if (response.status === 401) return yield* new RunnerRevoked();
   if (response.status >= 400) {
     const body = yield* response.json.pipe(Effect.option);

@@ -33,8 +33,13 @@ describe("publishing a local commit", () => {
     expect(decodeRunner(JSON.stringify(answer))).toEqual(Option.some(answer));
   });
 
-  it("refuses a branch outside pogon/ and anything that isn't a sha", () => {
-    for (const branch of ["prod", "main", "pogon/../main", "--force", ""]) {
+  it("takes any branch name, and refuses a bad name or anything that isn't a sha", () => {
+    for (const branch of ["prod", "main", "release/prod-2026-11-18"]) {
+      expect(decodeRoom(JSON.stringify({ ...ask, branch }))).toEqual(
+        Option.some({ ...ask, branch }),
+      );
+    }
+    for (const branch of ["pogon/../main", "--force", ""]) {
       expect(decodeRoom(JSON.stringify({ ...ask, branch }))).toEqual(
         Option.none(),
       );

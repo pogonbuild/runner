@@ -103,8 +103,36 @@ export const TranscriptItem = Schema.Union([
     text: Schema.String,
     by: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    kind: Schema.Literal("approval"),
+    text: Schema.String,
+    allow: Schema.Boolean,
+    scope: Schema.Literals(["once", "task", "mode"]),
+    rule: Schema.optional(Schema.String),
+    by: Schema.optional(Schema.String),
+    byId: Schema.optional(Schema.String),
+    at: Schema.Number,
+  }),
 ]);
 export type TranscriptItem = typeof TranscriptItem.Type;
+
+export type ApprovalItem = Extract<TranscriptItem, { kind: "approval" }>;
+
+export function approvalSentence(
+  item: Pick<ApprovalItem, "allow" | "scope" | "rule" | "by">,
+) {
+  const by = item.by ? ` by ${item.by}` : "";
+  if (!item.allow) return `Declined${by}`;
+  if (item.scope === "mode") {
+    return `Approved when the task switched to Allow everything${by}`;
+  }
+  if (item.scope === "task") {
+    return item.rule
+      ? `Approved ${item.rule} for this task${by}`
+      : `Approved for this task${by}`;
+  }
+  return `Approved once${by}`;
+}
 
 export function withUiItem(
   items: ReadonlyArray<TranscriptItem> | undefined,

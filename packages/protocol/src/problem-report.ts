@@ -1,3 +1,4 @@
+import { shownAttachmentName } from "./attachment-name";
 import { reservedSlugs } from "./workspace-paths";
 
 export const reportDescriptionMax = 4000;
@@ -148,7 +149,7 @@ export function reportAttachment(path: string) {
 }
 
 export function reportAttachmentName(name: string) {
-  return name.replace(/^[\w-]{6}-/, "") || name;
+  return shownAttachmentName(name);
 }
 
 const appNames: Record<ReportApp, string> = {

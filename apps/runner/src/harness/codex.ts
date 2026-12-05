@@ -50,6 +50,7 @@ import type {
   HarnessSpec,
   HarnessOutcome,
 } from "./harness";
+import { houseRulesPrompt } from "../house-rules";
 
 export const codexCapabilities: HarnessCapabilities = {
   steer: true,
@@ -80,8 +81,9 @@ export const codexMissing = {
     "Pogon couldn't find Codex on this computer. Install the Codex CLI or the ChatGPT app, sign in, then retry.",
 } satisfies Record<HarnessSpec["place"], string>;
 
-export const codexInstructions =
-  "You are working on a Pogon task. The person follows your messages, plan, commands and file changes in Pogon and answers your approvals and questions there, not in a terminal. Keep your plan current with your plan tool. Pogon's own tools are its MCP tools, named mcp__pogon__<tool>.";
+export const codexInstructions = `You are working on a Pogon task. The person follows your messages, plan, commands and file changes in Pogon and answers your approvals and questions there, not in a terminal. Keep your plan current with your plan tool. Pogon's own tools are its MCP tools, named mcp__pogon__<tool>.
+
+${houseRulesPrompt}`;
 
 export const planApproved =
   "The person approved this plan in Pogon. Implement it now, and keep your plan current as you go.";

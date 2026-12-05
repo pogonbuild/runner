@@ -40,4 +40,4 @@ pnpm build
 
 ## License
 
-Apache-2.0. See `LICENSE` and `NOTICE`. Parts adapted from T3 Code keep their MIT notice in `THIRD_PARTY_NOTICES.md`.
+Apache-2.0. See `LICENSE` and `NOTICE`. Parts of the runner are adapted from [T3 Code](https://github.com/pingdotgg/t3code) and keep its MIT notice, in `THIRD_PARTY_NOTICES.md` and at the top of every build we ship.

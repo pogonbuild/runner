@@ -1,12 +1,14 @@
 import type { RepoChange } from "@pogon/protocol";
 import { describe, expect, it } from "vite-plus/test";
-import { mcpTools } from "./mcp";
+import { describePullToolName, mcpTools } from "./mcp";
 import {
   laterAnswer,
   openedAnswer,
   pullAskErrors,
   pullRequestAnswer,
+  pullDescriptionLine,
   pullRequestLine,
+  readDescription,
   readPullAsk,
   readPullRequest,
 } from "./pull-request";
@@ -209,7 +211,7 @@ describe("what Claude reads about publishing", () => {
     expect(line).toContain("the person's own checkout");
     expect(line).toContain("mcp__pogon__pull_request");
     expect(line).toContain("returns its link");
-    expect(line).toContain("make other git worktrees");
+    expect(line).toContain("change git remotes");
     expect(line).not.toContain(
       "when you finish, Pogon pushes your work and opens",
     );
@@ -320,6 +322,12 @@ describe("opening any pull request", () => {
     expect(
       readPullAsk({ ready: false, head: "prod", base: "prod" }, trees),
     ).toEqual({ ok: false, message: pullAskErrors.sameBranch("prod") });
+    expect(
+      readPullAsk(
+        { ready: false, head: "prod", base: "prod", at: "875abf7" },
+        trees,
+      ).ok,
+    ).toBe(true);
     expect(readPullAsk({ ready: false, repo: "northwind/web" }, trees)).toEqual(
       { ok: false, message: pullAskErrors.notTaskRepo("northwind/web") },
     );
@@ -424,7 +432,7 @@ describe("opening any pull request", () => {
       [
         "Pogon opened the pull request. Give the person the link:",
         "- northwind/clicks: https://github.com/northwind/clicks/pull/41 (#41, a draft), from pogon/pgn-279-null-byte-fix-prod into prod.",
-        "Your commit 875abf7 wasn't on GitHub, so Pogon pushed it from this machine to the new branch pogon/pgn-279-null-byte-fix-prod, since it only publishes a local commit to a new pogon/ branch.",
+        "Your commit 875abf7 wasn't on GitHub, so Pogon pushed it from this machine to the new branch pogon/pgn-279-null-byte-fix-prod, since this Pogon only publishes a local commit to a new pogon/ branch.",
         "It shows in this task's thread in Pogon. Opening it merged nothing.",
       ].join("\n"),
     );
@@ -492,5 +500,53 @@ describe("what Claude reads about pull requests and gh", () => {
     );
     expect(githubLines(true).join("\n")).toContain("read-only access");
     expect(githubLines(false)).toEqual([]);
+  });
+});
+
+describe("the pull request's description", () => {
+  const tree = {
+    repo: "northwind/api",
+    branch: "",
+    path: "/work/.pogon/tasks/t1/api",
+    from: "main",
+    target: "main",
+  };
+  const names = (tools: ReadonlyArray<{ name: string }>) =>
+    tools.map((tool) => tool.name);
+
+  it("has its own tool next to pull_request, except in read-only steps", () => {
+    expect(names(mcpTools(false))).toContain("describe_pull_request");
+    expect(names(mcpTools(false, "now"))).toContain("describe_pull_request");
+    expect(names(mcpTools(false, "any"))).toContain("describe_pull_request");
+    expect(
+      names(mcpTools(false, "now", false, false, false, false, true, true)),
+    ).not.toContain("describe_pull_request");
+  });
+
+  it("reads the description, trimmed", () => {
+    expect(readDescription({ description: "  Adds due dates.\n" })).toBe(
+      "Adds due dates.",
+    );
+    expect(readDescription({ summary: "not this one" })).toBe("");
+  });
+
+  it("takes description in place of summary when Claude opens a pull request", () => {
+    expect(
+      readPullRequest({ ready: false, description: "Adds due dates." }),
+    ).toEqual({ ready: false, summary: "Adds due dates." });
+  });
+
+  it("asks for it, written for reviewers, wherever Pogon opens pull requests", () => {
+    const line = pullDescriptionLine(describePullToolName);
+    for (const duty of [
+      gitDuty([tree], false),
+      gitDuty([tree], true),
+      gitDuty([tree], true, false, true),
+    ]) {
+      expect(duty).toContain(line);
+    }
+    expect(line).toContain("pull request template");
+    expect(line).toContain("don't add screenshots");
+    expect(line).toContain("never quote the person's messages");
   });
 });

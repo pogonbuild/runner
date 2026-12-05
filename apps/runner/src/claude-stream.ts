@@ -33,7 +33,8 @@ export type StreamEvent =
       notice?: boolean;
       cost?: number;
       overBudget?: boolean;
-    };
+    }
+  | { kind: "limit"; resetsAt: number };
 
 type ContentBlock = {
   type?: string;
@@ -66,6 +67,7 @@ type Line = {
   queued_turn_count?: unknown;
   origin?: { kind?: unknown } | null;
   total_cost_usd?: unknown;
+  rate_limit_info?: { status?: unknown; resetsAt?: unknown } | null;
   usage?: {
     input_tokens?: unknown;
     output_tokens?: unknown;
@@ -604,6 +606,16 @@ export function parseStreamLine(
     line = JSON.parse(raw) as Line;
   } catch {
     return [];
+  }
+  if (line.type === "rate_limit_event") {
+    const info = line.rate_limit_info;
+    const resetsAt = info?.resetsAt;
+    return info?.status === "rejected" &&
+      typeof resetsAt === "number" &&
+      Number.isFinite(resetsAt) &&
+      resetsAt > 0
+      ? [{ kind: "limit", resetsAt: Math.round(resetsAt * 1000) }]
+      : [];
   }
   if (line.type === "result") {
     return [

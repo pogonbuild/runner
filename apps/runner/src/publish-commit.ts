@@ -1,13 +1,7 @@
-import {
-  isCommitSha,
-  isPublishBranch,
-  publishBranchPrefix,
-} from "@pogon/protocol";
+import { isBranchName, isCommitSha } from "@pogon/protocol";
 import { Effect } from "effect";
 import { type GitEnv, gitOk, gitValue, run } from "./git";
-import { pushBranch } from "./repo-base";
-
-export const maxPublishedCommits = 200;
+import { fetchBranch, pushBranch } from "./repo-base";
 
 const short = (sha: string) => sha.slice(0, 7);
 
@@ -17,17 +11,11 @@ export const publishCommitErrors = {
   notTaskRepo: (repo: string) =>
     `${repo} isn't one of this task's repos on this machine, so Pogon can't publish a commit from it. Pass a commit you made in one of this task's worktrees.`,
   branch: (branch: string) =>
-    `Pogon only publishes a local commit to a new ${publishBranchPrefix} branch, never to ${branch}. Pass head as a new ${publishBranchPrefix} branch name.`,
-  own: (branch: string) =>
-    `${branch} is this task's own branch, which Pogon pushes this task's work to when it publishes. Pass head as another new ${publishBranchPrefix} branch name.`,
+    `${branch} isn't a branch name git accepts, so Pogon didn't push. Pass another name.`,
   unknown: (sha: string, repo: string) =>
     `${sha} isn't a commit in ${repo} on this machine. Pass the full sha of a commit you made in this task's worktree for ${repo} (git rev-parse HEAD prints the current one).`,
-  taken: (branch: string, at: string) =>
-    `${branch} already exists on GitHub at another commit (${short(at)}), so Pogon didn't push to it or move it. Pass head as a new ${publishBranchPrefix} branch name.`,
   unchecked: (branch: string) =>
     `Pogon couldn't ask GitHub whether ${branch} exists, so it didn't push. Try again in a moment.`,
-  tooMany: (sha: string) =>
-    `${short(sha)} brings more than ${maxPublishedCommits} commits that aren't on GitHub yet, so Pogon didn't publish it. Make the commit on top of a branch that is on GitHub, like origin/prod.`,
   stash: (sha: string) =>
     `${short(sha)} is or contains a git stash, which can hold uncommitted and untracked files, so Pogon didn't publish it. Commit only the changes you mean to publish, then pass that commit.`,
   unread: (sha: string) =>
@@ -47,8 +35,6 @@ export type PublishCommitInput = {
   readonly repo: string;
   readonly sha: string;
   readonly branch: string;
-  readonly own: ReadonlyArray<string | undefined>;
-  readonly kept: ReadonlyArray<string | undefined>;
   readonly env: GitEnv;
   readonly secret: (text: string) => boolean;
   readonly onPush?: (branch: string) => Effect.Effect<void>;
@@ -84,17 +70,7 @@ const lines = (output: { code: number; stdout: string }) =>
     : null;
 
 const newCommits = (path: string, sha: string) =>
-  run(
-    "git",
-    [
-      "rev-list",
-      `--max-count=${maxPublishedCommits + 1}`,
-      sha,
-      "--not",
-      "--remotes=origin",
-    ],
-    path,
-  ).pipe(
+  run("git", ["rev-list", sha, "--not", "--remotes=origin"], path).pipe(
     Effect.map(lines),
     Effect.orElseSucceed(() => null),
   );
@@ -145,6 +121,19 @@ const publishedText = (path: string, sha: string) =>
     Effect.orElseSucceed(() => null),
   );
 
+const builtOn = Effect.fnUntraced(function* (
+  path: string,
+  branch: string,
+  at: string,
+  sha: string,
+  env: GitEnv,
+) {
+  if (!(yield* gitOk(["cat-file", "-e", `${at}^{commit}`], path))) {
+    yield* fetchBranch(path, branch, env).pipe(Effect.orElseSucceed(() => ""));
+  }
+  return yield* gitOk(["merge-base", "--is-ancestor", at, sha], path);
+});
+
 const refuse = (error: string): PublishedCommit => ({ error });
 
 const published = (sha: string, pushed: boolean): PublishedCommit => ({
@@ -156,11 +145,7 @@ export const publishLocalCommit = Effect.fnUntraced(function* (
   input: PublishCommitInput,
 ) {
   const { path, branch, env } = input;
-  if (!isPublishBranch(branch) || input.kept.includes(branch)) {
-    return refuse(publishCommitErrors.branch(branch));
-  }
-  if (input.own.includes(branch))
-    return refuse(publishCommitErrors.own(branch));
+  if (!isBranchName(branch)) return refuse(publishCommitErrors.branch(branch));
   const unknown = refuse(publishCommitErrors.unknown(input.sha, input.repo));
   if (!isCommitSha(input.sha)) return unknown;
   const full = yield* gitValue(
@@ -170,16 +155,13 @@ export const publishLocalCommit = Effect.fnUntraced(function* (
   if (!full || !full.startsWith(input.sha.toLowerCase())) return unknown;
   const remote = yield* remoteHead(path, branch, env);
   if (!remote.checked) return refuse(publishCommitErrors.unchecked(branch));
-  if (remote.sha) {
-    return remote.sha === full
-      ? published(full, false)
-      : refuse(publishCommitErrors.taken(branch, remote.sha));
-  }
+  if (remote.sha === full) return published(full, false);
+  const lease =
+    remote.sha && !(yield* builtOn(path, branch, remote.sha, full, env))
+      ? remote.sha
+      : undefined;
   const commits = yield* newCommits(path, full);
   if (!commits) return refuse(publishCommitErrors.unread(full));
-  if (commits.length > maxPublishedCommits) {
-    return refuse(publishCommitErrors.tooMany(full));
-  }
   const stashes = yield* stashCommits(path);
   if (!stashes) return refuse(publishCommitErrors.unread(full));
   if (commits.some((commit) => stashes.has(commit))) {
@@ -191,7 +173,10 @@ export const publishLocalCommit = Effect.fnUntraced(function* (
     if (input.secret(text)) return refuse(publishCommitErrors.secret(full));
   }
   if (input.onPush) yield* input.onPush(branch);
-  const failed = yield* pushBranch({ path, branch, sha: full }, env);
+  const failed = yield* pushBranch(
+    { path, branch, sha: full, ...(lease ? { lease } : {}) },
+    env,
+  );
   if (failed) {
     return refuse(publishCommitErrors.push(full, branch, failed.message));
   }

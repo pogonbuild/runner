@@ -81,7 +81,8 @@ for (const platform of cliPlatforms) {
       `No signed Pogon ${pkg.version} app for ${platform} in apps/desktop/release. Run pnpm --filter @pogon/desktop dist:mac first.`,
     );
   } else {
-    await $`bun build src/main.ts --compile --minify --target=bun-${platform} --outfile ${file}`
+    const banner = readFileSync(join(root, "notice.js"), "utf8");
+    await $`bun build src/main.ts --compile --minify --banner=${banner} --target=bun-${platform} --outfile ${file}`
       .cwd(root)
       .quiet();
   }

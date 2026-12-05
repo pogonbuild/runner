@@ -4,6 +4,8 @@
 
 `apps/runner/src/document-text.ts`, `attachments.ts`, `claude-session.ts` and `harness/claude.ts` adapt code from T3 Code (https://github.com/pingdotgg/t3code).
 
+The runner bundle and every compiled runner binary start with this MIT notice (`apps/runner/notice.js`, passed to `bun build` as a banner), so every copy we ship carries it.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

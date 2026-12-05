@@ -5,18 +5,31 @@ import {
   maxPullRequestSummary,
   maxPullRequestTitle,
   type OpenedPull,
+  type PushedBranch,
   type RepoChange,
 } from "@pogon/protocol";
 
 export const pullRequestWait = "90 seconds";
 
 export function readPullRequest(input: Record<string, unknown>) {
-  const summary =
-    typeof input.summary === "string"
-      ? input.summary.trim().slice(0, maxPullRequestSummary)
-      : "";
+  const text =
+    typeof input.description === "string"
+      ? input.description
+      : typeof input.summary === "string"
+        ? input.summary
+        : "";
+  const summary = text.trim().slice(0, maxPullRequestSummary);
   return { ready: input.ready === true, ...(summary ? { summary } : {}) };
 }
+
+export function readDescription(input: Record<string, unknown>) {
+  return typeof input.description === "string"
+    ? input.description.trim().slice(0, maxPullRequestSummary)
+    : "";
+}
+
+export const pullDescriptionLine = (tool: string) =>
+  `Before you finish, call ${tool} with description set to the pull request's description, written for the people reviewing the code, not as a report to the person: what the change does and why, how you checked it, and anything a reviewer should look at. If the repo has a pull request template (.github/pull_request_template.md, a file in .github/PULL_REQUEST_TEMPLATE/, or pull_request_template.md in docs/ or the root), fill in that template instead. For a change to a user interface, say what changed on screen and where to find it; don't add screenshots. Leave out anything that isn't part of the change, like reviews of other pull requests, errands or problems you only noticed, never quote the person's messages, and don't add issue links: Pogon adds them. On a follow-up that changes the work, call it again with the whole updated description.`;
 
 export type OwnPull = {
   readonly kind: "own";
@@ -76,7 +89,7 @@ export const pullAskErrors = {
   ownWithAt: (head: string) =>
     `${head} is this task's own branch, which Pogon pushes your commits to. Leave out at to open its pull request, or pick a new branch name to create one at another commit.`,
   sameBranch: (head: string) =>
-    `head and base are both ${head}. A pull request needs two different branches.`,
+    `head and base are both ${head}. A pull request needs two different branches. To push a commit to ${head} without a pull request, pass at with it.`,
   noRepo:
     "This task has no repo of its own, so there's no work of this task to publish. To open a pull request in a repo of this workspace, pass repo and head: a branch already on GitHub, or a new branch name with at, the branch, tag or commit to create it at.",
 } as const;
@@ -104,7 +117,7 @@ export function readPullAsk(
       return { ok: false, message: pullAskErrors.branch(field, value) };
     }
   }
-  if (head && base && head === base) {
+  if (head && base && head === base && !at) {
     return { ok: false, message: pullAskErrors.sameBranch(head) };
   }
   if (!head) {
@@ -172,7 +185,7 @@ export function openedAnswer(pull: OpenedPull, ask: BranchPull) {
     `- ${pull.repo}: ${pull.pr.url} (#${pull.pr.number}, ${openedState(pull, ask.ready)}), from ${pull.head} into ${pull.base}.`,
     ...(pull.published
       ? [
-          `Your commit ${pull.sha?.slice(0, 7) ?? ask.at ?? ""} wasn't on GitHub, so Pogon pushed it from this machine to the new branch ${pull.head}${pull.head === ask.head ? "" : ", since it only publishes a local commit to a new pogon/ branch"}.`,
+          `Your commit ${pull.sha?.slice(0, 7) ?? ask.at ?? ""} wasn't on GitHub, so Pogon pushed it from this machine to ${pull.head === ask.head ? pull.head : `the new branch ${pull.head}, since this Pogon only publishes a local commit to a new pogon/ branch`}.`,
         ]
       : []),
     ...(pull.created
@@ -180,8 +193,17 @@ export function openedAnswer(pull: OpenedPull, ask: BranchPull) {
           `Pogon created ${pull.head} at ${ask.at ?? "the commit you gave"}${pull.sha ? ` (${pull.sha.slice(0, 7)})` : ""} for it.`,
         ]
       : []),
+    ...(pull.moved
+      ? [
+          `${pull.head} was at another commit, so Pogon moved it to ${ask.at ?? "the commit you gave"}${pull.sha ? ` (${pull.sha.slice(0, 7)})` : ""}.`,
+        ]
+      : []),
     "It shows in this task's thread in Pogon. Opening it merged nothing.",
   ].join("\n");
+}
+
+export function pushedAnswer(pushed: PushedBranch) {
+  return `Pogon pushed ${pushed.sha.slice(0, 7)} to ${pushed.branch} in ${pushed.repo}, without a pull request, since head and base are the same branch. Tell the person.`;
 }
 
 export function openRefused(error: string) {
@@ -281,7 +303,7 @@ export function pullRequestAnswer(input: {
 
 export function laterAnswer(ready: boolean, checkout: boolean) {
   if (checkout) {
-    return "This task works in the person's own checkout, and the Pogon server it talks to can't open pull requests from it. When you finish, Pogon pushes only a branch this task already published, never the default branch or another branch that was already on GitHub, and links its open pull request. Tell the person to push a branch and open the pull request on GitHub themselves.";
+    return "This task works in the person's own checkout, and the Pogon server it talks to can't open pull requests from it. When you finish, Pogon pushes only a branch this task already published, and links its open pull request. Tell the person to push a branch and open the pull request on GitHub themselves.";
   }
   return ready
     ? "Pogon will open the pull request ready for review when it publishes the branch after you finish."

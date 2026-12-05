@@ -68,6 +68,7 @@ export type CodexPolicy = {
   readonly network: boolean;
   readonly collaboration: "plan" | "default";
   readonly auto: AutoApprove;
+  readonly reviewer?: "auto_review";
 };
 
 const fullAccess: CodexApprovalPolicy = {
@@ -115,6 +116,17 @@ export function codexPolicy(
         network,
         collaboration: "default",
         auto: askEverything,
+      };
+    case "review":
+      return {
+        mode,
+        approvalPolicy: "on-request",
+        sandbox: "workspace-write",
+        sandboxPolicy: workspace,
+        network,
+        collaboration: "default",
+        auto: { ...askEverything, fileChanges: true },
+        reviewer: "auto_review",
       };
     case "edits":
       return {
@@ -434,7 +446,7 @@ export const startCodexSession = <R>(
               input: userInput(input),
               cwd: spec.cwd,
               approvalPolicy: policy.approvalPolicy,
-              approvalsReviewer: "user",
+              approvalsReviewer: policy.reviewer ?? "user",
               sandboxPolicy: policy.sandboxPolicy,
               ...(model ? { model } : {}),
               ...(spec.effort ? { effort: spec.effort } : {}),
@@ -615,7 +627,7 @@ export const startCodexSession = <R>(
       cwd: spec.cwd,
       ...(spec.model ? { model: spec.model } : {}),
       approvalPolicy: policy.approvalPolicy,
-      approvalsReviewer: "user",
+      approvalsReviewer: policy.reviewer ?? "user",
       sandbox: policy.sandbox,
       config: threadConfig(policy, {
         mcpServers: spec.mcpServers,

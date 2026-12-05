@@ -39,8 +39,6 @@ afterAll(() => {
   else process.env.GIT_CONFIG_NOSYSTEM = outer.system;
 }, spawnTimeout);
 
-const own = "pogon/pgn-279-null-byte-fix";
-
 function sh(
   cwd: string,
   args: string[],
@@ -78,10 +76,15 @@ function setup(name: string) {
   return { origin, clone, tree };
 }
 
-function pickOntoProd(tree: string, file: string, text: string) {
+function pickOntoProd(
+  tree: string,
+  file: string,
+  text: string,
+  parent = "origin/prod",
+) {
   const index = join(tree, "..", `index-${file}`);
   const env = { GIT_INDEX_FILE: index };
-  sh(tree, ["read-tree", "origin/prod"], { env });
+  sh(tree, ["read-tree", parent], { env });
   const blob = sh(tree, ["hash-object", "-w", "--stdin"], { input: text });
   sh(tree, ["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`], {
     env,
@@ -91,7 +94,7 @@ function pickOntoProd(tree: string, file: string, text: string) {
     "commit-tree",
     written,
     "-p",
-    "origin/prod",
+    parent,
     "-m",
     "Strip null bytes",
   ]);
@@ -117,8 +120,6 @@ function publish(
     publishLocalCommit({
       repo: "northwind/clicks",
       branch: "pogon/pgn-279-null-byte-fix-prod",
-      own: [own, own],
-      kept: ["main", undefined, "main"],
       env: { GIT_TERMINAL_PROMPT: "0" },
       secret: () => false,
       ...input,
@@ -127,7 +128,7 @@ function publish(
 }
 
 describe("publishing a commit Claude made", { timeout: spawnTimeout }, () => {
-  it("pushes a commit made with a temporary index to a new pogon/ branch and leaves the worktree alone", async () => {
+  it("pushes a commit made with a temporary index to a new branch and leaves the worktree alone", async () => {
     const { origin, tree } = setup("cherry-pick");
     const head = sh(tree, ["rev-parse", "HEAD"]);
     const picked = pickOntoProd(tree, "decode.ts", "export const clean = 1;\n");
@@ -150,32 +151,69 @@ describe("publishing a commit Claude made", { timeout: spawnTimeout }, () => {
     });
   });
 
-  it("refuses a branch that exists at another commit, and never moves it", async () => {
-    const { origin, clone, tree } = setup("taken");
-    const main = sh(clone, ["rev-parse", "origin/main"]);
-    sh(clone, ["push", "-q", "origin", "origin/main:refs/heads/pogon/taken"]);
+  it("adds commits on top of a branch that is already on GitHub", async () => {
+    const { origin, tree } = setup("update");
+    const prod = onOrigin(origin, "prod") ?? "";
     const picked = pickOntoProd(tree, "decode.ts", "export const clean = 1;\n");
-    expect(
-      await publish({ path: tree, sha: picked, branch: "pogon/taken" }),
-    ).toEqual({ error: publishCommitErrors.taken("pogon/taken", main) });
-    expect(onOrigin(origin, "pogon/taken")).toBe(main);
+    expect(await publish({ path: tree, sha: picked, branch: "prod" })).toEqual({
+      sha: picked,
+      pushed: true,
+    });
+    expect(onOrigin(origin, "prod")).toBe(picked);
+    expect(sh(origin, ["merge-base", "--is-ancestor", prod, picked])).toBe("");
+    const next = pickOntoProd(
+      tree,
+      "decode.ts",
+      "export const clean = 2;\n",
+      picked,
+    );
+    expect(await publish({ path: tree, sha: next, branch: "prod" })).toEqual({
+      sha: next,
+      pushed: true,
+    });
+    expect(onOrigin(origin, "prod")).toBe(next);
   });
 
-  it("only pushes to a new pogon/ branch that isn't the task's own", async () => {
+  it("pushes the default branch too", async () => {
+    const { origin, tree } = setup("main");
+    const picked = pickOntoProd(
+      tree,
+      "decode.ts",
+      "export const clean = 1;\n",
+      "origin/main",
+    );
+    expect(await publish({ path: tree, sha: picked, branch: "main" })).toEqual({
+      sha: picked,
+      pushed: true,
+    });
+    expect(onOrigin(origin, "main")).toBe(picked);
+  });
+
+  it("forces a branch that went another way, leasing the commit it saw", async () => {
+    const { origin, tree } = setup("rewrite");
+    const branch = "pogon/pgn-279-null-byte-fix-prod";
+    const picked = pickOntoProd(tree, "decode.ts", "export const clean = 1;\n");
+    await publish({ path: tree, sha: picked });
+    const sibling = pickOntoProd(
+      tree,
+      "decode.ts",
+      "export const clean = 3;\n",
+    );
+    expect(await publish({ path: tree, sha: sibling })).toEqual({
+      sha: sibling,
+      pushed: true,
+    });
+    expect(onOrigin(origin, branch)).toBe(sibling);
+  });
+
+  it("refuses a name git doesn't accept", async () => {
     const { origin, tree } = setup("branches");
     const picked = pickOntoProd(tree, "decode.ts", "export const clean = 1;\n");
-    const prod = onOrigin(origin, "prod");
-    expect(await publish({ path: tree, sha: picked, branch: "prod" })).toEqual({
-      error: publishCommitErrors.branch("prod"),
-    });
+    const main = onOrigin(origin, "main");
     expect(
       await publish({ path: tree, sha: picked, branch: "pogon/../main" }),
     ).toEqual({ error: publishCommitErrors.branch("pogon/../main") });
-    expect(await publish({ path: tree, sha: picked, branch: own })).toEqual({
-      error: publishCommitErrors.own(own),
-    });
-    expect(onOrigin(origin, "prod")).toBe(prod);
-    expect(onOrigin(origin, own)).toBeNull();
+    expect(onOrigin(origin, "main")).toBe(main);
   });
 
   it("refuses a sha the machine doesn't have, or a ref that only looks like one", async () => {
